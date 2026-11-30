@@ -31,9 +31,17 @@ Saturn Builder собирает Android-приложение из обычног
 ## Как запустить
 
 1. Скачайте архив со [страницы релизов](https://github.com/EwenLoy/saturn-builder-go/releases):
-   `saturn-builder-windows-amd64.zip` или `saturn-builder-linux-amd64.tar.gz`.
+   `saturn-builder-windows-amd64.zip`, `saturn-builder-linux-amd64.tar.gz`
+   или готовый пакет `saturn-builder-linux-amd64.deb`.
 2. Распакуйте и запустите `Saturn Builder.exe` / `saturn`.
 3. Перетащите ZIP проекта в окно, выберите тип сборки и нажмите **Собрать**.
+
+На Debian/Ubuntu/Mint проще пакетом — зависимости поставятся сами:
+
+```sh
+sudo apt install ./saturn-builder-linux-amd64.deb
+saturn-builder
+```
 
 Готовый файл появится в `Downloads\Saturn Builder` (Windows) или
 `~/Downloads/Saturn Builder` (Linux).
@@ -44,7 +52,6 @@ Saturn Builder собирает Android-приложение из обычног
 ## Linux (Mint / Ubuntu)
 
 Сборка из исходников:
-
 ```sh
 sudo apt install build-essential libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev zenity
 git clone https://github.com/EwenLoy/saturn-builder-go
@@ -52,6 +59,10 @@ cd saturn-builder-go
 ./scripts/build.sh
 ./bin/saturn
 ```
+
+Без `.deb` готовому бинарнику нужны библиотеки:
+`sudo apt install libgl1 libx11-6 libxrandr2 libxcursor1 libxi6 libxinerama1 libxkbcommon0 libwayland-client0 zenity`.
+Пакет `.deb` тянет их сам.
 
 Для настоящей сборки APK нужны инструменты. Node.js 20+ удобнее через
 [nvm](https://github.com/nvm-sh/nvm), JDK и Android SDK — пакетами:

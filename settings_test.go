@@ -124,6 +124,17 @@ func TestGooglePlayTargetIsAndroid16(t *testing.T) {
 	}
 }
 
+func TestWhitelistHosts(t *testing.T) {
+	got := whitelistHosts("http://*/*, https://example.com; https://cdn.example.com")
+	want := []string{"http://*/*", "https://example.com", "https://cdn.example.com"}
+	if !equalStrings(got, want) {
+		t.Fatalf("адреса = %v, ожидалось %v", got, want)
+	}
+	if def := whitelistHosts("   "); !equalStrings(def, []string{"http://*/*", "https://*/*"}) {
+		t.Fatalf("по умолчанию = %v", def)
+	}
+}
+
 func equalStrings(got, want []string) bool {
 	if len(got) != len(want) {
 		return false

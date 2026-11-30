@@ -44,13 +44,19 @@ func TestSnapshotUI(t *testing.T) {
 	// Состояние после загрузки архива.
 	m.archiveZone.SetArchive("my-app.zip", `C:\projects\my-app.zip`)
 	m.detectLabel.SetText("HTML5-проект: index.html в корне архива.")
-	m.fillMeta(appMeta{Name: "Моё приложение", ID: "com.example.app", Version: "1.0.0", Code: 1})
+	m.meta = html5Meta("my-app")
+	m.meta.root = `C:\projects\my-app`
+	m.fillMeta(m.meta)
 	m.appBox.Show()
 	m.settingsScroll.Refresh()
-	m.status.SetText("Готово к сборке")
 	m.buildButton.Enable()
 	img = w.Canvas().Capture()
 	writePNG(t, filepath.Join(".tmp", "ui_loaded.png"), img)
+
+	// Окно «Настройки приложения».
+	m.showAppSettings()
+	img = w.Canvas().Capture()
+	writePNG(t, filepath.Join(".tmp", "ui_app_settings.png"), img)
 
 	// Окно настроек с требованиями Google Play и данными SDK.
 	test.Tap(m.settingsButton)

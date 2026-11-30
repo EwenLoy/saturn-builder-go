@@ -59,12 +59,9 @@ func enableNativeDrop(m *mainUI) {
 			return
 		}
 		fyne.DoAndWait(func() {
-			result := C.saturnRegisterDropTarget(C.uintptr_t(hwnd))
-			if result != 0 {
+			if result := C.saturnRegisterDropTarget(C.uintptr_t(hwnd)); result != 0 {
 				dropDebug("RegisterDragDrop 0x%X", uint32(result))
-				return
 			}
-			m.logf("Перетаскивание файлов: системный приёмник подключён")
 		})
 	}()
 }

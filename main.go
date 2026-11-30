@@ -89,12 +89,21 @@ func archiveArgument() string {
 // ---------------------------------------------------------------- интерфейс
 
 type appMeta struct {
-	ID      string
-	Name    string
-	Version string
-	Code    int
-	Cordova bool
-	root    string
+	ID          string
+	Name        string
+	Version     string
+	Code        int
+	Description string
+	Author      string
+	Email       string
+	Website     string
+	MinSDK      int
+	TargetSDK   int
+	Whitelist   string
+	IconPath    string
+	SplashPath  string
+	Cordova     bool
+	root        string
 }
 
 // buildType — один пункт списка типов сборки.
@@ -148,28 +157,25 @@ type mainUI struct {
 	zipPath string
 	meta    appMeta
 
-	archiveZone    *dropZone
-	detectLabel    *widget.Label
-	nameEntry      *widget.Entry
-	idEntry        *widget.Entry
-	versionEntry   *widget.Entry
-	codeEntry      *widget.Entry
-	buildType      *widget.Select
-	ksEntry        *widget.Entry
-	aliasEntry     *widget.Entry
-	storePass      *widget.Entry
-	keyPass        *widget.Entry
-	signing        *fyne.Container
-	tcLabel        *widget.Label
-	tcDot          *canvas.Circle
-	buildButton    *widget.Button
-	cancelButton   *widget.Button
-	progress       *widget.ProgressBarInfinite
-	status         *widget.Label
-	logEntry       *widget.Entry
-	appBox         *fyne.Container
-	settingsButton *widget.Button
-	settingsScroll *container.Scroll
+	archiveZone       *dropZone
+	detectLabel       *widget.Label
+	summary           *widget.Label
+	settingsAppButton *widget.Button
+	buildType         *widget.Select
+	ksEntry           *widget.Entry
+	aliasEntry        *widget.Entry
+	storePass         *widget.Entry
+	keyPass           *widget.Entry
+	signing           *fyne.Container
+	tcLabel           *widget.Label
+	tcDot             *canvas.Circle
+	buildButton       *widget.Button
+	cancelButton      *widget.Button
+	progress          *widget.ProgressBarInfinite
+	logEntry          *widget.Entry
+	appBox            *fyne.Container
+	settingsButton    *widget.Button
+	settingsScroll    *container.Scroll
 
 	spinner      *loadingSpinner
 	spinnerLayer *fyne.Container
@@ -221,21 +227,12 @@ func (m *mainUI) buildUI() fyne.CanvasObject {
 	m.detectLabel.Importance = widget.LowImportance
 	m.detectLabel.Wrapping = fyne.TextWrapWord
 
-	// Данные приложения.
-	m.nameEntry = widget.NewEntry()
-	m.nameEntry.SetPlaceHolder("Моё приложение")
-	m.idEntry = widget.NewEntry()
-	m.idEntry.SetPlaceHolder("com.example.app")
-	m.versionEntry = widget.NewEntry()
-	m.versionEntry.SetText("1.0.0")
-	m.codeEntry = widget.NewEntry()
-	m.codeEntry.SetText("1")
-	form := container.New(layout.NewGridLayoutWithColumns(2),
-		field("Название", m.nameEntry),
-		field("ID приложения", m.idEntry),
-		field("Версия", m.versionEntry),
-		field("Код версии", m.codeEntry),
-	)
+	// Данные приложения: краткая сводка и кнопка настроек.
+	m.summary = widget.NewLabel("")
+	m.summary.Wrapping = fyne.TextWrapWord
+	m.settingsAppButton = widget.NewButtonWithIcon("Настройки приложения", theme.DocumentCreateIcon(), m.showAppSettings)
+	m.settingsAppButton.Importance = widget.LowImportance
+	summaryBlock := container.NewBorder(nil, nil, nil, m.settingsAppButton, m.summary)
 
 	// Подпись сборки.
 	m.ksEntry = widget.NewEntry()
@@ -280,20 +277,16 @@ func (m *mainUI) buildUI() fyne.CanvasObject {
 
 	m.progress = widget.NewProgressBarInfinite()
 	m.progress.Hide()
-	m.status = widget.NewLabel("Выберите ZIP-архив проекта")
-	m.status.Importance = widget.LowImportance
-	m.status.Wrapping = fyne.TextWrapWord
 
 	// Данные приложения появляются только после загрузки архива.
 	m.appBox = container.NewVBox(
 		widget.NewSeparator(),
 		widget.NewLabelWithStyle("Приложение", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		form,
+		summaryBlock,
 		m.signing,
 		widget.NewSeparator(),
 		actions,
 		m.progress,
-		m.status,
 	)
 	m.appBox.Hide()
 
@@ -383,17 +376,6 @@ func (m *mainUI) updateBuildType() {
 	} else {
 		m.signing.Hide()
 	}
-	if m.status == nil || m.isBusy() {
-		return
-	}
-	m.mu.Lock()
-	chosen := m.zipPath != ""
-	m.mu.Unlock()
-	if chosen {
-		m.status.SetText("Готово к сборке")
-	} else {
-		m.status.SetText("Выберите ZIP-архив проекта")
-	}
 }
 
 func (m *mainUI) selectedBuildType() buildType {
@@ -457,20 +439,6 @@ func (m *mainUI) setBusy(busy bool) {
 			m.buildButton.Disable()
 		}
 	}
-}
-
-func (m *mainUI) setStatus(text string) {
-	if m.status == nil {
-		return
-	}
-	fyne.Do(func() {
-		m.mu.Lock()
-		closed := m.closed
-		m.mu.Unlock()
-		if !closed {
-			m.status.SetText(text)
-		}
-	})
 }
 
 // ---------------------------------------------------------------- анимация загрузки
@@ -601,7 +569,6 @@ func (m *mainUI) setDropActive(active bool) {
 	}
 	m.archiveZone.SetDragging(active)
 	if active {
-		m.setStatus("Отпустите файл, чтобы загрузить архив")
 		return
 	}
 	if m.isBusy() {
@@ -611,9 +578,7 @@ func (m *mainUI) setDropActive(active bool) {
 	loaded := m.zipPath != ""
 	m.mu.Unlock()
 	if loaded {
-		m.setStatus("Готово к сборке")
 	} else {
-		m.setStatus("Выберите ZIP-архив проекта")
 	}
 }
 
@@ -623,7 +588,6 @@ func (m *mainUI) loadArchive(path string) {
 		return
 	}
 	m.setBusy(true)
-	m.setStatus("Распаковка архива…")
 	m.logf("Архив: %s", path)
 
 	go func() {
@@ -638,9 +602,7 @@ func (m *mainUI) loadArchive(path string) {
 				m.mu.Unlock()
 				if !loaded {
 					m.archiveZone.ClearArchive()
-					m.status.SetText("Выберите ZIP-архив проекта")
 				} else {
-					m.status.SetText("Готово к сборке")
 				}
 				return
 			}
@@ -654,7 +616,6 @@ func (m *mainUI) loadArchive(path string) {
 			m.settingsScroll.Refresh()
 			m.end()
 			m.setBusy(false)
-			m.status.SetText("Готово к сборке")
 			m.updateToolchainLabel()
 		})
 	}()
@@ -662,26 +623,28 @@ func (m *mainUI) loadArchive(path string) {
 
 func (m *mainUI) fillMeta(meta appMeta) {
 	if meta.Cordova {
-		m.detectLabel.SetText("Cordova-проект: config.xml из архива. Поля ниже не используются.")
-		m.nameEntry.SetText(meta.Name)
-		m.idEntry.SetText(meta.ID)
-		m.versionEntry.SetText(meta.Version)
-		m.codeEntry.SetText(strconv.Itoa(meta.Code))
-		m.nameEntry.Disable()
-		m.idEntry.Disable()
-		m.versionEntry.Disable()
-		m.codeEntry.Disable()
+		m.detectLabel.SetText("Cordova-проект: config.xml из архива. Данные берутся из него.")
+		m.settingsAppButton.Disable()
+	} else {
+		m.detectLabel.SetText("HTML5-проект: index.html в корне архива.")
+		m.settingsAppButton.Enable()
+	}
+	m.updateSummary(meta)
+}
+
+// updateSummary показывает краткие данные приложения в левой панели.
+func (m *mainUI) updateSummary(meta appMeta) {
+	if m.summary == nil {
 		return
 	}
-	m.detectLabel.SetText("HTML5-проект: index.html в корне архива.")
-	m.nameEntry.Enable()
-	m.idEntry.Enable()
-	m.versionEntry.Enable()
-	m.codeEntry.Enable()
-	m.nameEntry.SetText(meta.Name)
-	m.idEntry.SetText(meta.ID)
-	m.versionEntry.SetText(meta.Version)
-	m.codeEntry.SetText(strconv.Itoa(meta.Code))
+	if meta.Cordova {
+		m.summary.SetText(fmt.Sprintf("%s\n%s · версия %s (%d)",
+			meta.Name, meta.ID, meta.Version, meta.Code))
+		return
+	}
+	m.summary.SetText(fmt.Sprintf("%s\n%s · %s (%d)\nAndroid %d…%d",
+		meta.Name, meta.ID, meta.Version, meta.Code,
+		metaMinSDK(meta.MinSDK), metaTargetSDK(meta.TargetSDK)))
 }
 
 func (m *mainUI) chooseKeystore() {
@@ -703,14 +666,6 @@ func (m *mainUI) request() (buildRequest, error) {
 	bt := m.selectedBuildType()
 	req := buildRequest{bt: bt, projectRoot: meta.root, zipPath: zipPath, meta: meta}
 	if !meta.Cordova {
-		req.meta.Name = strings.TrimSpace(m.nameEntry.Text)
-		req.meta.ID = strings.TrimSpace(m.idEntry.Text)
-		req.meta.Version = strings.TrimSpace(m.versionEntry.Text)
-		code, err := strconv.Atoi(strings.TrimSpace(m.codeEntry.Text))
-		if err != nil || code <= 0 {
-			return req, errors.New("код версии должен быть положительным числом")
-		}
-		req.meta.Code = code
 		if req.meta.Name == "" {
 			return req, errors.New("укажите название приложения")
 		}
@@ -719,6 +674,9 @@ func (m *mainUI) request() (buildRequest, error) {
 		}
 		if !verPattern.MatchString(req.meta.Version) {
 			return req, errors.New("версия должна выглядеть как 1.0.0")
+		}
+		if req.meta.Code <= 0 {
+			return req, errors.New("код версии должен быть положительным числом")
 		}
 	}
 	if bt.signed {
@@ -750,7 +708,6 @@ func (m *mainUI) startBuild() {
 		return
 	}
 	m.setBusy(true)
-	m.setStatus("Проверка инструментов…")
 	m.logf("--- сборка: %s", req.bt.title)
 
 	go func() {
@@ -760,16 +717,13 @@ func (m *mainUI) startBuild() {
 			m.setBusy(false)
 			if buildErr != nil {
 				if errors.Is(buildErr, context.Canceled) {
-					m.status.SetText("Сборка отменена")
 					m.logf("Сборка отменена пользователем")
 					return
 				}
-				m.status.SetText("Ошибка сборки")
 				m.logf("ОШИБКА: %s", buildErr)
 				m.showError(buildErr)
 				return
 			}
-			m.status.SetText("Готово: " + filepath.Base(path))
 			m.logf("Готово: %s", path)
 			m.showResult(path)
 		})
@@ -777,7 +731,8 @@ func (m *mainUI) startBuild() {
 }
 
 func (m *mainUI) runBuild(ctx context.Context, req buildRequest) (string, error) {
-	return buildAPK(ctx, req, detectToolchain(), m.logLine, m.setStatus)
+	stage := func(text string) { m.logf("%s", text) }
+	return buildAPK(ctx, req, detectToolchain(), m.logLine, stage)
 }
 
 // buildAPK — вся сборка без привязки к интерфейсу: инструменты, конфигурация,
@@ -918,14 +873,30 @@ func (m *mainUI) showResult(path string) {
 		m.win.Clipboard().SetContent(path)
 	})
 	copyPath.Importance = widget.LowImportance
+
 	content := container.NewVBox(
+		widget.NewLabelWithStyle("Сборка успешна", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		widget.NewLabel("Файл собран:"),
 		label,
 		container.NewHBox(copyPath, layout.NewSpacer(), open),
+		widget.NewSeparator(),
+		m.donateBlock(),
 	)
 	d := dialog.NewCustom("Сборка завершена", "Закрыть", content, m.win)
-	d.Resize(fyne.NewSize(660, 240))
+	d.Resize(fyne.NewSize(700, 430))
 	d.Show()
+}
+
+// donateBlock — строка поддержки проекта: QR-код и подпись.
+func (m *mainUI) donateBlock() fyne.CanvasObject {
+	qr := canvas.NewImageFromResource(fyne.NewStaticResource("donate.png", donatePNG))
+	qr.FillMode = canvas.ImageFillContain
+	qr.ScaleMode = canvas.ImageScaleSmooth
+	qrBox := container.NewGridWrap(fyne.NewSize(148, 148), qr)
+
+	text := widget.NewLabel("Если есть желание — поддержите проект.\nНаведите камеру на QR-код и скажите спасибо.")
+	text.Wrapping = fyne.TextWrapWord
+	return container.NewHBox(qrBox, container.NewVBox(layout.NewSpacer(), text, layout.NewSpacer()))
 }
 
 // ---------------------------------------------------------------- журнал
@@ -1379,34 +1350,86 @@ func html5Meta(stem string) appMeta {
 		id = "com.example.myapp"
 	}
 	return appMeta{
-		Name:    name,
-		ID:      id,
-		Version: "1.0.0",
-		Code:    1,
+		Name:      name,
+		ID:        id,
+		Version:   "1.0.0",
+		Code:      1,
+		MinSDK:    defaultMinSDK,
+		TargetSDK: googlePlayAPI,
+		Whitelist: defaultWhitelist,
 	}
 }
 
+// whitelistHosts разбирает список разрешённых адресов по пробелам и запятым.
+func whitelistHosts(value string) []string {
+	fields := strings.FieldsFunc(value, func(r rune) bool {
+		return r == ' ' || r == ',' || r == ';' || r == '\n' || r == '\t'
+	})
+	hosts := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if trimmed := strings.TrimSpace(field); trimmed != "" {
+			hosts = append(hosts, trimmed)
+		}
+	}
+	if len(hosts) == 0 {
+		hosts = append(hosts, "http://*/*", "https://*/*")
+	}
+	return hosts
+}
+
+// writeHTML5Project собирает config.xml и переносит иконку со splash-экраном.
 func writeHTML5Project(root string, meta appMeta) error {
 	if err := os.MkdirAll(filepath.Join(root, "www"), 0o755); err != nil {
 		return err
 	}
-	config := fmt.Sprintf(`<?xml version='1.0' encoding='utf-8'?>
-<widget id="%s" version="%s" android-versionCode="%d" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
-  <name>%s</name>
-  <content src="index.html" />
-  <access origin="*" />
-  <allow-navigation href="http://*/*" />
-  <allow-navigation href="https://*/*" />
-  <allow-intent href="http://*/*" />
-  <allow-intent href="https://*/*" />
-  <preference name="Orientation" value="default" />
-  <preference name="Fullscreen" value="false" />
-</widget>
-`, escape(meta.ID), escape(meta.Version), meta.Code, escape(meta.Name))
-	if err := os.WriteFile(filepath.Join(root, "config.xml"), []byte(config), 0o644); err != nil {
+
+	var builder strings.Builder
+	builder.WriteString("<?xml version='1.0' encoding='utf-8'?>\n")
+	builder.WriteString(fmt.Sprintf(
+		"<widget id=\"%s\" version=\"%s\" android-versionCode=\"%d\" xmlns=\"http://www.w3.org/ns/widgets\" xmlns:cdv=\"http://cordova.apache.org/ns/1.0\">\n",
+		escape(meta.ID), escape(meta.Version), metaCode(meta.Code)))
+	builder.WriteString("  <name>" + escape(meta.Name) + "</name>\n")
+	if meta.Description != "" {
+		builder.WriteString("  <description>" + escape(meta.Description) + "</description>\n")
+	}
+	if meta.Author != "" || meta.Email != "" || meta.Website != "" {
+		builder.WriteString(fmt.Sprintf("  <author email=\"%s\" href=\"%s\">%s</author>\n",
+			escape(meta.Email), escape(meta.Website), escape(meta.Author)))
+	}
+	builder.WriteString("  <content src=\"index.html\" />\n")
+	for _, host := range whitelistHosts(meta.Whitelist) {
+		builder.WriteString(fmt.Sprintf("  <access origin=\"%s\" />\n", escape(host)))
+		builder.WriteString(fmt.Sprintf("  <allow-navigation href=\"%s\" />\n", escape(host)))
+		builder.WriteString(fmt.Sprintf("  <allow-intent href=\"%s\" />\n", escape(host)))
+	}
+	builder.WriteString(fmt.Sprintf("  <preference name=\"android-minSdkVersion\" value=\"%d\" />\n", metaMinSDK(meta.MinSDK)))
+	builder.WriteString(fmt.Sprintf("  <preference name=\"android-targetSdkVersion\" value=\"%d\" />\n", metaTargetSDK(meta.TargetSDK)))
+	builder.WriteString("  <preference name=\"Orientation\" value=\"default\" />\n")
+	builder.WriteString("  <preference name=\"Fullscreen\" value=\"false\" />\n")
+
+	if icon := copyImage(meta.IconPath, filepath.Join(root, "icon.png")); icon != "" {
+		builder.WriteString("  <icon src=\"icon.png\" />\n")
+	}
+	if splash := copyImage(meta.SplashPath, filepath.Join(root, "splash.png")); splash != "" {
+		builder.WriteString("  <splash src=\"splash.png\" />\n")
+	}
+	builder.WriteString("</widget>\n")
+
+	if err := os.WriteFile(filepath.Join(root, "config.xml"), []byte(builder.String()), 0o644); err != nil {
 		return err
 	}
 	return ensurePackageJSON(root)
+}
+
+// copyImage копирует картинку в проект и возвращает её имя внутри проекта.
+func copyImage(source, target string) string {
+	if source == "" || !fileExists(source) {
+		return ""
+	}
+	if err := copyFile(source, target); err != nil {
+		return ""
+	}
+	return filepath.Base(target)
 }
 
 func ensurePackageJSON(root string) error {

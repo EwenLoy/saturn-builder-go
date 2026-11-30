@@ -72,7 +72,13 @@ yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
 («Папка зависимостей») или переменную `SATURN_DEPS`. Cordova CLI программа
 поставит сама через npm при первой сборке.
 
-Проверка: откройте окно Settings (шестерёнка) — там видно, что найдено, а что нет.
+Проверка: откройте окно настроек (шестерёнка) — там видно, что найдено, а что нет.
+Для быстрого теста подойдёт архив из одного файла:
+
+```sh
+mkdir -p /tmp/demo && echo '<h1>Hello</h1>' > /tmp/demo/index.html
+(cd /tmp/demo && zip -r ~/demo.zip .)
+```
 
 ## Windows — сборка из исходников
 

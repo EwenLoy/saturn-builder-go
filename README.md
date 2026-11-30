@@ -9,65 +9,85 @@
 [![CI](https://github.com/EwenLoy/saturn-builder-go/actions/workflows/ci.yml/badge.svg)](https://github.com/EwenLoy/saturn-builder-go/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/EwenLoy/saturn-builder-go?sort=semver)](https://github.com/EwenLoy/saturn-builder-go/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](https://github.com/EwenLoy/saturn-builder-go/releases)
 
 </div>
 
-![Главное окно](docs/screenshot-main.png)
-
 ## Что это
 
-Saturn Builder — маленькая программа для Windows, которая собирает Android-приложение
-из обычного ZIP-архива с сайтом (HTML5) или Cordova-проектом. Всё, что нужно для
-сборки, она скачивает и устанавливает сама.
+Saturn Builder собирает Android-приложение из обычного ZIP-архива с сайтом
+(HTML5) или Cordova-проектом. На Windows сама скачивает всё нужное для сборки.
 
 ## Что умеет
 
 | | |
 | --- | --- |
 | 📦 **ZIP → APK/AAB** | Отладочные, релизные и подписанные сборки |
-| 🧰 **Ставит всё сам** | Node.js, JDK 17, Android SDK, Gradle, Cordova CLI |
+| 🧰 **Ставит всё сам** | Node.js, JDK 17, Android SDK, Gradle, Cordova CLI (Windows) |
 | 🌍 **Два языка** | Русский и английский, переключаются в настройках |
 | 🖼 **Иконка и splash** | Свои картинки, ориентация экрана, ID приложения |
 | 📜 **Журнал** | Видно каждый шаг сборки, можно сохранить в файл |
 | ⏹ **Отмена** | Останавливает сборку вместе с дочерними процессами |
 
-## Как начать
+## Как запустить
 
-1. Скачайте `saturn-builder-windows-amd64.zip` со [страницы релизов](https://github.com/EwenLoy/saturn-builder-go/releases).
-2. Распакуйте и запустите `Saturn Builder.exe`.
-3. При первом запуске программа предложит скачать зависимости (~600 МБ) —
-   или укажите папку, где они уже лежат.
-4. Перетащите ZIP проекта в окно, выберите тип сборки и нажмите **Собрать**.
+1. Скачайте архив со [страницы релизов](https://github.com/EwenLoy/saturn-builder-go/releases):
+   `saturn-builder-windows-amd64.zip` или `saturn-builder-linux-amd64.tar.gz`.
+2. Распакуйте и запустите `Saturn Builder.exe` / `saturn`.
+3. Перетащите ZIP проекта в окно, выберите тип сборки и нажмите **Собрать**.
 
-Готовый файл появится в `Downloads\Saturn Builder`.
+Готовый файл появится в `Downloads\Saturn Builder` (Windows) или
+`~/Downloads/Saturn Builder` (Linux).
 
 > Папки и имена файлов проекта лучше держать латиницей: Gradle и Cordova
 > плохо переносят кириллицу в путях.
 
-## Что использует
+## Linux (Mint / Ubuntu)
 
-Node.js 20+, JDK 17+, Android SDK (platform 36, build-tools 36), Gradle, Cordova CLI.
-Программа ищет их в своих папках, в `PATH`, в `JAVA_HOME` / `ANDROID_HOME`, а при
-нехватке ставит сама.
-
-## Сборка из исходников
-
-Нужен Go 1.26+ и C-компилятор (CGO).
-
-```powershell
-./scripts/build.ps1          # Windows: bin\Saturn Builder.exe
-```
-
-Linux:
+Сборка из исходников:
 
 ```sh
-sudo apt install build-essential libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev  # Debian/Ubuntu
-./scripts/build.sh           # bin/saturn
+sudo apt install build-essential libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev zenity
+git clone https://github.com/EwenLoy/saturn-builder-go
+cd saturn-builder-go
+./scripts/build.sh
+./bin/saturn
 ```
 
-Проверки: `go vet ./...`, `go test ./...`. Снимки интерфейса:
-`SATURN_SNAPSHOT=1 go test -run TestSnapshotUI .`
+Для настоящей сборки APK нужны инструменты. Node.js 20+ удобнее через
+[nvm](https://github.com/nvm-sh/nvm), JDK и Android SDK — пакетами:
+
+```sh
+sudo apt install openjdk-17-jdk
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+
+export ANDROID_HOME="$HOME/Android/Sdk"
+yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+  "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+```
+
+Программа ищет инструменты в `PATH`, `JAVA_HOME`, `ANDROID_HOME` /
+`ANDROID_SDK_ROOT`, затем в своей папке зависимостей. Автоустановка
+зависимостей есть только на Windows; на Linux укажите папку в настройках
+(«Папка зависимостей») или переменную `SATURN_DEPS`. Cordova CLI программа
+поставит сама через npm при первой сборке.
+
+Проверка: откройте окно Settings (шестерёнка) — там видно, что найдено, а что нет.
+
+## Windows — сборка из исходников
+
+Нужен Go 1.26+ и C-компилятор (CGO): LLVM-MinGW или MinGW-w64.
+
+```powershell
+./scripts/build.ps1          # bin\Saturn Builder.exe
+```
+
+## Тесты
+
+```sh
+go vet ./...
+go test ./...
+```
 
 Релиз собирается сам по тегу:
 

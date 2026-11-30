@@ -1,8 +1,8 @@
 // Saturn Builder — сборка APK из ZIP-архива HTML5 или Cordova проекта.
 //
-// Программа ничего не скачивает при запуске: она берёт уже установленные
-// Node.js, JDK и Android SDK (в том числе из прежнего каталога зависимостей),
-// а Cordova CLI при необходимости ставит через npm во время первой сборки.
+// При запуске программа ничего не скачивает сама: если инструментов не
+// хватает, она предлагает скачать их (Node.js, JDK, Android SDK, Gradle,
+// Cordova CLI) или указать папку с уже готовыми.
 package main
 
 import (
@@ -14,9 +14,11 @@ import (
 	"fmt"
 	"hash/fnv"
 	"image"
-	"image/color"
-	"image/gif"
+	"image/draw"
+	_ "image/jpeg"
+	"image/png"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,23 +41,38 @@ import (
 )
 
 const (
-	appTitle = "Saturn Builder"
-	logLimit = 4000
+	appTitle         = "Saturn Builder"
+	logLimit         = 4000
+	donateQRSize     = float32(180)
+	headerIconSize   = float32(64)
+	headerIconRadius = 56 // радиус в пикселях исходного логотипа 256×256
+	depsPrefKey      = "dependenciesDir"
+	installTimeout   = 2 * time.Hour
 )
 
 var (
 	idPattern  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
 	verPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,3}$`)
+
+	depsMu       sync.RWMutex
+	depsOverride string
 )
 
-// appIcon — логотип приложения, встроенный в бинарник.
-var appIcon = fyne.NewStaticResource("logo.png", logoPNG)
+// appIcon — логотип приложения для окна, appIconRounded — тот же логотип
+// со скруглёнными углами для шапки.
+var (
+	appIcon        = fyne.NewStaticResource("logo.png", logoPNG)
+	appIconRounded = roundedIconResource("logo-rounded.png", logoPNG, headerIconRadius)
+)
 
 func main() {
 	a := fyneapp.New()
 	a.Settings().SetTheme(theme.DarkTheme())
+	loadDepsPreference(a)
 
-	m := &mainUI{tc: detectToolchain()}
+	loadLanguagePreference(a)
+
+	m := &mainUI{app: a, tc: detectToolchain()}
 	m.win = a.NewWindow(appTitle)
 	m.win.SetIcon(appIcon)
 	m.win.Resize(fyne.NewSize(1280, 800))
@@ -64,17 +81,38 @@ func main() {
 	m.win.SetOnDropped(m.handleDrop)
 	enableNativeDrop(m)
 	go m.flushLoop()
-	if archive := archiveArgument(); archive != "" {
+	archive := archiveArgument()
+	if archive != "" {
 		go func() {
 			time.Sleep(300 * time.Millisecond)
 			fyne.Do(func() { m.loadArchive(archive) })
+		}()
+	}
+	if archive == "" && len(m.tc.missingItems()) > 0 {
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			fyne.Do(m.showWelcomeOnce)
 		}()
 	}
 
 	m.win.ShowAndRun()
 }
 
-// archiveArgument позволяет открыть ZIP сразу: saturn.exe C:\app.zip
+// loadDepsPreference возвращает каталог зависимостей, выбранный пользователем
+// в прошлый раз. Несуществующий каталог сбрасывается.
+func loadDepsPreference(a fyne.App) {
+	dir := strings.TrimSpace(a.Preferences().String(depsPrefKey))
+	if dir == "" {
+		return
+	}
+	if !dirExists(dir) {
+		a.Preferences().SetString(depsPrefKey, "")
+		return
+	}
+	setDepsRoot(dir)
+}
+
+// archiveArgument позволяет открыть ZIP сразу: "Saturn Builder.exe" C:\app.zip
 func archiveArgument() string {
 	if len(os.Args) < 2 {
 		return ""
@@ -99,6 +137,7 @@ type appMeta struct {
 	Website     string
 	MinSDK      int
 	TargetSDK   int
+	Orientation string
 	Whitelist   string
 	IconPath    string
 	SplashPath  string
@@ -151,6 +190,7 @@ type buildRequest struct {
 }
 
 type mainUI struct {
+	app fyne.App
 	win fyne.Window
 	tc  *toolchain
 
@@ -172,42 +212,51 @@ type mainUI struct {
 	buildButton       *widget.Button
 	cancelButton      *widget.Button
 	progress          *widget.ProgressBarInfinite
+	progressBox       *fyne.Container
 	logEntry          *widget.Entry
 	appBox            *fyne.Container
 	settingsButton    *widget.Button
+	setupButton       *widget.Button
 	settingsScroll    *container.Scroll
 
-	spinner      *loadingSpinner
-	spinnerLayer *fyne.Container
+	welcomeDialog *dialog.CustomDialog
+	welcomeShown  bool
+	installing    bool
 
-	mu        sync.Mutex
-	logLines  []string
-	dirty     bool
-	busy      bool
-	cancel    context.CancelFunc
-	spinStop  chan struct{}
-	spinnerOn bool
-	closed    bool
+	settingsDialog *dialog.CustomDialog
+
+	mu       sync.Mutex
+	logLines []string
+	dirty    bool
+	busy     bool
+	cancel   context.CancelFunc
+	closed   bool
 }
 
 func (m *mainUI) buildUI() fyne.CanvasObject {
 	// Верхняя строка.
-	mark := canvas.NewImageFromResource(appIcon)
+	mark := canvas.NewImageFromResource(appIconRounded)
 	mark.FillMode = canvas.ImageFillContain
-	title := widget.NewLabelWithStyle("Saturn Builder", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	subtitle := widget.NewLabel("APK из ZIP-архива HTML5 / Cordova")
-	subtitle.Importance = widget.LowImportance
-	brand := container.NewHBox(
-		container.NewGridWrap(fyne.NewSize(40, 40), mark),
-		container.NewVBox(title, subtitle),
+	mark.ScaleMode = canvas.ImageScaleSmooth
+	title := canvas.NewText("Saturn Builder", theme.Color(theme.ColorNameForeground))
+	title.TextStyle = fyne.TextStyle{Bold: true}
+	title.TextSize = 18
+	subtitle := canvas.NewText(t("APK из ZIP-архива HTML5 / Cordova"), theme.Color(theme.ColorNameDisabled))
+	subtitle.TextSize = 13
+	textBlock := container.New(tightVBox{gap: 1}, title, subtitle)
+	brand := container.New(centeredRow{gap: 12},
+		container.NewGridWrap(fyne.NewSize(headerIconSize, headerIconSize), mark),
+		textBlock,
 	)
 
 	m.tcLabel = widget.NewLabel("")
 	m.tcLabel.Importance = widget.LowImportance
 	m.tcDot = canvas.NewCircle(toolchainMissingColor)
-	refreshButton := widget.NewButtonWithIcon("Проверить", theme.ViewRefreshIcon(), m.refreshToolchain)
+	m.setupButton = widget.NewButtonWithIcon(t("Настроить"), theme.DownloadIcon(), m.showWelcome)
+	m.setupButton.Importance = widget.LowImportance
+	refreshButton := widget.NewButtonWithIcon(t("Проверить"), theme.ViewRefreshIcon(), m.refreshToolchain)
 	refreshButton.Importance = widget.LowImportance
-	openOut := widget.NewButtonWithIcon("Папка APK", theme.FolderIcon(), func() { _ = openPath(outputDir()) })
+	openOut := widget.NewButtonWithIcon(t("Папка APK"), theme.FolderIcon(), func() { _ = openPath(outputDir()) })
 	openOut.Importance = widget.LowImportance
 	settingsButton := widget.NewButtonWithIcon("", theme.SettingsIcon(), m.showSettings)
 	settingsButton.Importance = widget.LowImportance
@@ -217,7 +266,7 @@ func (m *mainUI) buildUI() fyne.CanvasObject {
 	headerActions := container.New(centeredRow{gap: theme.Padding()},
 		container.NewGridWrap(fyne.NewSize(9, 9), m.tcDot),
 		m.tcLabel,
-		refreshButton, openOut, settingsButton)
+		m.setupButton, refreshButton, openOut, settingsButton)
 	header := container.NewBorder(nil, nil, brand, headerActions)
 	m.updateToolchainLabel()
 
@@ -230,7 +279,7 @@ func (m *mainUI) buildUI() fyne.CanvasObject {
 	// Данные приложения: краткая сводка и кнопка настроек.
 	m.summary = widget.NewLabel("")
 	m.summary.Wrapping = fyne.TextWrapWord
-	m.settingsAppButton = widget.NewButtonWithIcon("Настройки приложения", theme.DocumentCreateIcon(), m.showAppSettings)
+	m.settingsAppButton = widget.NewButtonWithIcon(t("Настройки приложения"), theme.DocumentCreateIcon(), m.showAppSettings)
 	m.settingsAppButton.Importance = widget.LowImportance
 	summaryBlock := container.NewBorder(nil, nil, nil, m.settingsAppButton, m.summary)
 
@@ -241,52 +290,58 @@ func (m *mainUI) buildUI() fyne.CanvasObject {
 	m.aliasEntry.SetPlaceHolder("release")
 	m.storePass = widget.NewPasswordEntry()
 	m.keyPass = widget.NewPasswordEntry()
-	chooseKS := widget.NewButton("Файл…", m.chooseKeystore)
+	chooseKS := widget.NewButton(t("Файл…"), m.chooseKeystore)
 	chooseKS.Importance = widget.LowImportance
 	ksRow := container.NewBorder(nil, nil, nil, chooseKS, m.ksEntry)
 	signingForm := container.New(layout.NewGridLayoutWithColumns(2),
 		field("Keystore", ksRow),
 		field("Alias", m.aliasEntry),
-		field("Пароль хранилища", m.storePass),
-		field("Пароль ключа", m.keyPass),
+		field(t("Пароль хранилища"), m.storePass),
+		field(t("Пароль ключа"), m.keyPass),
 	)
 	m.signing = container.NewVBox(
 		widget.NewSeparator(),
-		widget.NewLabelWithStyle("Подпись сборки", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		widget.NewLabelWithStyle(t("Подпись сборки"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		signingForm,
 	)
 	m.signing.Hide()
 
 	// Тип сборки — список, как в Python-версии.
-	titles := make([]string, len(buildTypes))
-	for i, bt := range buildTypes {
-		titles[i] = bt.title
-	}
-	m.buildType = widget.NewSelect(titles, func(string) { m.updateBuildType() })
-	m.buildType.SetSelected(buildTypes[0].title)
-	m.cancelButton = widget.NewButtonWithIcon("Отмена", theme.MediaStopIcon(), m.cancelOperation)
+	m.buildType = widget.NewSelect(buildTypeTitles(), func(string) { m.updateBuildType() })
+	m.buildType.SetSelected(t(buildTypes[0].title))
+	m.cancelButton = widget.NewButtonWithIcon(t("Отмена"), theme.MediaStopIcon(), m.cancelOperation)
 	m.cancelButton.Importance = widget.LowImportance
 	m.cancelButton.Disable()
-	m.buildButton = widget.NewButtonWithIcon("Собрать", theme.MediaPlayIcon(), m.startBuild)
+	m.buildButton = widget.NewButtonWithIcon(t("Собрать"), theme.MediaPlayIcon(), m.startBuild)
 	m.buildButton.Importance = widget.HighImportance
 	m.buildButton.Disable()
+	buildPicker := container.NewGridWrap(fyne.NewSize(320, 40), m.buildType)
+	// «Собрать» и «Отмена» — один компактный блок кнопок справа от списка.
+	buttonSize := fyne.NewSize(124, 40)
+	buttonRow := container.NewHBox(
+		buildPicker,
+		hSpacer(12),
+		container.NewGridWrap(buttonSize, m.cancelButton),
+		container.NewGridWrap(buttonSize, m.buildButton),
+		layout.NewSpacer(),
+	)
 	actions := container.NewVBox(
-		field("Тип сборки", container.New(fixedHeight{height: 48}, m.buildType)),
-		container.NewHBox(layout.NewSpacer(), m.cancelButton, m.buildButton),
+		field(t("Тип сборки"), buttonRow),
 	)
 
 	m.progress = widget.NewProgressBarInfinite()
-	m.progress.Hide()
+	m.progressBox = container.New(fixedBand{height: 6}, m.progress)
+	m.progressBox.Hide()
 
 	// Данные приложения появляются только после загрузки архива.
 	m.appBox = container.NewVBox(
 		widget.NewSeparator(),
-		widget.NewLabelWithStyle("Приложение", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		widget.NewLabelWithStyle(t("Приложение"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		summaryBlock,
 		m.signing,
 		widget.NewSeparator(),
 		actions,
-		m.progress,
+		m.progressBox,
 	)
 	m.appBox.Hide()
 
@@ -301,42 +356,117 @@ func (m *mainUI) buildUI() fyne.CanvasObject {
 	m.logEntry.TextStyle = fyne.TextStyle{Monospace: true}
 	m.logEntry.Wrapping = fyne.TextWrapOff
 	m.logEntry.SetMinRowsVisible(12)
-	copyLog := widget.NewButtonWithIcon("Копировать", theme.ContentCopyIcon(), func() {
+	copyLog := widget.NewButtonWithIcon(t("Копировать"), theme.ContentCopyIcon(), func() {
 		m.win.Clipboard().SetContent(m.logText())
 	})
 	copyLog.Importance = widget.LowImportance
-	saveLog := widget.NewButtonWithIcon("Сохранить", theme.DownloadIcon(), m.saveLog)
+	saveLog := widget.NewButtonWithIcon(t("Сохранить"), theme.DownloadIcon(), m.saveLog)
 	saveLog.Importance = widget.LowImportance
-	clearLog := widget.NewButtonWithIcon("Очистить", theme.ContentClearIcon(), func() {
-		m.mu.Lock()
-		m.logLines = nil
-		m.dirty = true
-		m.mu.Unlock()
-		m.logEntry.SetText("")
-	})
+	clearLog := widget.NewButtonWithIcon(t("Очистить"), theme.ContentClearIcon(), m.clearLog)
 	clearLog.Importance = widget.LowImportance
-	logTitle := widget.NewLabelWithStyle("Журнал", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	logTitle := widget.NewLabelWithStyle(t("Журнал"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	logHead := container.NewBorder(nil, nil, logTitle, container.NewHBox(copyLog, saveLog, clearLog))
 	logPane := container.NewPadded(container.NewBorder(container.NewVBox(logHead, widget.NewSeparator()), nil, nil, nil, m.logEntry))
-
-	// Анимация загрузки поверх журнала.
-	m.spinner = newLoadingSpinner()
-	if m.spinner != nil {
-		m.spinnerLayer = container.NewCenter(container.NewPadded(m.spinner.layer))
-		m.spinnerLayer.Hide()
-		logPane = container.NewStack(logPane, m.spinnerLayer)
-	}
 
 	m.settingsScroll = container.NewVScroll(settings)
 	split := container.NewHSplit(m.settingsScroll, logPane)
 	split.SetOffset(0.5)
-	return container.NewBorder(container.NewVBox(container.NewPadded(header), widget.NewSeparator()), nil, nil, nil, split)
+	bottomGap := container.NewGridWrap(fyne.NewSize(1, 12), canvas.NewRectangle(theme.Color(theme.ColorNameBackground)))
+	return container.NewBorder(container.NewVBox(container.NewPadded(header), widget.NewSeparator()), bottomGap, nil, nil, split)
 }
 
 func field(label string, obj fyne.CanvasObject) fyne.CanvasObject {
 	caption := widget.NewLabel(label)
-	caption.Importance = widget.LowImportance
 	return container.NewVBox(caption, obj)
+}
+
+// applyLanguage сохраняет выбранный язык и перерисовывает окно на нём.
+func (m *mainUI) applyLanguage(lang string) {
+	if lang == currentLanguage() {
+		return
+	}
+	setCurrentLanguage(lang)
+	if m.app != nil {
+		saveLanguagePreference(m.app, lang)
+	}
+	m.rebuildUI()
+}
+
+// switchLanguage переключает язык из окна настроек: пересобирает главное окно
+// и заново открывает настройки, чтобы их текст тоже обновился.
+func (m *mainUI) switchLanguage(lang string) {
+	m.applyLanguage(lang)
+	if m.settingsDialog != nil {
+		m.settingsDialog.Hide()
+		m.settingsDialog = nil
+	}
+	if !m.isBusy() {
+		m.showSettings()
+	}
+}
+
+// rebuildUI пересобирает окно под текущий язык, сохраняя загруженный архив,
+// журнал, выбранный тип сборки и поля подписи.
+func (m *mainUI) rebuildUI() {
+	if m.win == nil {
+		return
+	}
+	m.mu.Lock()
+	zipPath := m.zipPath
+	meta := m.meta
+	busy := m.busy
+	m.mu.Unlock()
+
+	var ks, alias, storePass, keyPass string
+	if m.ksEntry != nil {
+		ks = m.ksEntry.Text
+	}
+	if m.aliasEntry != nil {
+		alias = m.aliasEntry.Text
+	}
+	if m.storePass != nil {
+		storePass = m.storePass.Text
+	}
+	if m.keyPass != nil {
+		keyPass = m.keyPass.Text
+	}
+	selected := m.selectedBuildType()
+	logText := m.logText()
+
+	m.win.SetContent(m.buildUI())
+
+	if ks != "" {
+		m.ksEntry.SetText(ks)
+	}
+	if alias != "" {
+		m.aliasEntry.SetText(alias)
+	}
+	if storePass != "" {
+		m.storePass.SetText(storePass)
+	}
+	if keyPass != "" {
+		m.keyPass.SetText(keyPass)
+	}
+	m.buildType.SetSelected(t(selected.title))
+	m.updateBuildType()
+
+	if zipPath != "" {
+		m.archiveZone.SetArchive(filepath.Base(zipPath), zipPath)
+		m.fillMeta(meta)
+		m.appBox.Show()
+	}
+	if logText != "" {
+		m.logEntry.SetText(logText)
+	}
+	if busy {
+		m.setBusy(true)
+	} else if zipPath != "" {
+		m.buildButton.Enable()
+	}
+	if m.tc != nil {
+		m.updateToolchainLabel()
+	}
+	m.settingsScroll.Refresh()
 }
 
 func (m *mainUI) updateToolchainLabel() {
@@ -346,9 +476,9 @@ func (m *mainUI) updateToolchainLabel() {
 	missing := m.tc.missingItems()
 	if m.tcLabel != nil {
 		if len(missing) == 0 {
-			m.tcLabel.SetText("Инструменты готовы")
+			m.tcLabel.SetText(t("Инструменты готовы"))
 		} else {
-			m.tcLabel.SetText("Не хватает: " + strings.Join(missing, ", "))
+			m.tcLabel.SetText(tf("Не хватает: %s", strings.Join(missing, ", ")))
 		}
 	}
 	if m.tcDot != nil {
@@ -358,6 +488,13 @@ func (m *mainUI) updateToolchainLabel() {
 			m.tcDot.FillColor = toolchainMissingColor
 		}
 		m.tcDot.Refresh()
+	}
+	if m.setupButton != nil {
+		if len(missing) > 0 {
+			m.setupButton.Show()
+		} else {
+			m.setupButton.Hide()
+		}
 	}
 }
 
@@ -381,12 +518,21 @@ func (m *mainUI) updateBuildType() {
 func (m *mainUI) selectedBuildType() buildType {
 	if m.buildType != nil {
 		for _, bt := range buildTypes {
-			if bt.title == m.buildType.Selected {
+			if t(bt.title) == m.buildType.Selected {
 				return bt
 			}
 		}
 	}
 	return buildTypes[0]
+}
+
+// buildTypeTitles — пункты списка типов сборки на текущем языке.
+func buildTypeTitles() []string {
+	titles := make([]string, len(buildTypes))
+	for i, bt := range buildTypes {
+		titles[i] = t(bt.title)
+	}
+	return titles
 }
 
 // ---------------------------------------------------------------- операции
@@ -419,15 +565,15 @@ func (m *mainUI) end() {
 func (m *mainUI) setBusy(busy bool) {
 	if busy {
 		m.progress.Start()
-		m.progress.Show()
+		m.progressBox.Show()
+		m.appBox.Refresh()
 		m.buildButton.Disable()
 		m.cancelButton.Enable()
 		m.buildType.Disable()
-		m.startSpinner()
 	} else {
 		m.progress.Stop()
-		m.progress.Hide()
-		m.stopSpinner()
+		m.progressBox.Hide()
+		m.appBox.Refresh()
 		m.cancelButton.Disable()
 		m.buildType.Enable()
 		m.mu.Lock()
@@ -441,98 +587,12 @@ func (m *mainUI) setBusy(busy bool) {
 	}
 }
 
-// ---------------------------------------------------------------- анимация загрузки
-
-type loadingSpinner struct {
-	frames []image.Image
-	delays []time.Duration
-	image  *canvas.Image
-	layer  fyne.CanvasObject
-}
-
-// newLoadingSpinner собирает кадры встроенного GIF из Python-версии.
-func newLoadingSpinner() *loadingSpinner {
-	decoded, err := gif.DecodeAll(bytes.NewReader(loadingGIF))
-	if err != nil || len(decoded.Image) == 0 {
-		return nil
-	}
-	spinner := &loadingSpinner{}
-	for index, frame := range decoded.Image {
-		delay := 100 * time.Millisecond
-		if index < len(decoded.Delay) && decoded.Delay[index] > 0 {
-			delay = time.Duration(decoded.Delay[index]) * 10 * time.Millisecond
-		}
-		spinner.frames = append(spinner.frames, frame)
-		spinner.delays = append(spinner.delays, delay)
-	}
-	spinner.image = canvas.NewImageFromImage(spinner.frames[0])
-	spinner.image.FillMode = canvas.ImageFillContain
-	background := canvas.NewRectangle(color.NRGBA{R: 12, G: 16, B: 24, A: 215})
-	background.CornerRadius = 16
-	spinner.layer = container.NewGridWrap(fyne.NewSize(220, 220),
-		container.NewStack(background, container.NewPadded(spinner.image)))
-	return spinner
-}
-
-func (m *mainUI) startSpinner() {
-	if m.spinner == nil || m.spinnerLayer == nil {
-		return
-	}
-	m.mu.Lock()
-	if m.spinnerOn || m.closed {
-		m.mu.Unlock()
-		return
-	}
-	m.spinnerOn = true
-	stop := make(chan struct{})
-	m.spinStop = stop
-	m.mu.Unlock()
-
-	m.spinnerLayer.Show()
-	go m.animateSpinner(stop)
-}
-
-func (m *mainUI) stopSpinner() {
-	m.mu.Lock()
-	stop := m.spinStop
-	m.spinnerOn = false
-	m.spinStop = nil
-	m.mu.Unlock()
-	if stop != nil {
-		close(stop)
-	}
-	if m.spinnerLayer != nil {
-		m.spinnerLayer.Hide()
-	}
-}
-
-func (m *mainUI) animateSpinner(stop chan struct{}) {
-	frame := 0
-	for {
-		delay := m.spinner.delays[frame]
-		select {
-		case <-stop:
-			return
-		case <-time.After(delay):
-		}
-		frame = (frame + 1) % len(m.spinner.frames)
-		next := m.spinner.frames[frame]
-		fyne.Do(func() {
-			m.mu.Lock()
-			on := m.spinnerOn && !m.closed
-			m.mu.Unlock()
-			if on && m.spinner.image != nil {
-				m.spinner.image.Image = next
-				m.spinner.image.Refresh()
-			}
-		})
-	}
-}
+// ---------------------------------------------------------------- выбор архива
 
 func (m *mainUI) chooseZIP() {
 	m.browseFile(fileDialogOptions{
-		Title:   "Выберите ZIP-архив проекта",
-		Filters: []fileFilter{{Label: "ZIP-архивы", Patterns: []string{"*.zip"}}},
+		Title:   t("Выберите ZIP-архив проекта"),
+		Filters: []fileFilter{{Label: t("ZIP-архивы"), Patterns: []string{"*.zip"}}},
 	}, m.loadArchive)
 }
 
@@ -558,7 +618,7 @@ func (m *mainUI) acceptDroppedPaths(paths []string) {
 		return
 	}
 	if len(paths) > 0 {
-		m.showError(errors.New("перетащите ZIP-архив проекта: нужен файл с расширением .zip"))
+		m.showError(errors.New(t("перетащите ZIP-архив проекта: нужен файл с расширением .zip")))
 	}
 }
 
@@ -568,18 +628,6 @@ func (m *mainUI) setDropActive(active bool) {
 		return
 	}
 	m.archiveZone.SetDragging(active)
-	if active {
-		return
-	}
-	if m.isBusy() {
-		return
-	}
-	m.mu.Lock()
-	loaded := m.zipPath != ""
-	m.mu.Unlock()
-	if loaded {
-	} else {
-	}
 }
 
 func (m *mainUI) loadArchive(path string) {
@@ -588,7 +636,8 @@ func (m *mainUI) loadArchive(path string) {
 		return
 	}
 	m.setBusy(true)
-	m.logf("Архив: %s", path)
+	m.clearLog()
+	m.logLocalized("Архив: %s", path)
 
 	go func() {
 		_, meta, err := prepareProject(ctx, path)
@@ -596,13 +645,13 @@ func (m *mainUI) loadArchive(path string) {
 			if err != nil {
 				m.end()
 				m.setBusy(false)
+				m.logLocalized("ОШИБКА: %s", err)
 				m.showError(err)
 				m.mu.Lock()
 				loaded := m.zipPath != ""
 				m.mu.Unlock()
 				if !loaded {
 					m.archiveZone.ClearArchive()
-				} else {
 				}
 				return
 			}
@@ -612,6 +661,7 @@ func (m *mainUI) loadArchive(path string) {
 			m.mu.Unlock()
 			m.archiveZone.SetArchive(filepath.Base(path), path)
 			m.fillMeta(meta)
+			m.logLoadedArchive(path, meta)
 			m.appBox.Show()
 			m.settingsScroll.Refresh()
 			m.end()
@@ -621,12 +671,26 @@ func (m *mainUI) loadArchive(path string) {
 	}()
 }
 
+// logLoadedArchive пишет в журнал итог загрузки архива и данные приложения.
+func (m *mainUI) logLoadedArchive(path string, meta appMeta) {
+	m.logLocalized("Файл загружен: %s", filepath.Base(path))
+	if meta.Cordova {
+		m.logLocalized("Проект: Cordova · config.xml")
+	} else {
+		m.logLocalized("Проект: HTML5 · index.html")
+	}
+	m.logLocalized("Приложение: %s · %s · версия %s (%d)", meta.Name, meta.ID, meta.Version, meta.Code)
+	if !meta.Cordova {
+		m.logf("Android: min %d, target %d", metaMinSDK(meta.MinSDK), metaTargetSDK(meta.TargetSDK))
+	}
+}
+
 func (m *mainUI) fillMeta(meta appMeta) {
 	if meta.Cordova {
-		m.detectLabel.SetText("Cordova-проект: config.xml из архива. Данные берутся из него.")
+		m.detectLabel.SetText(t("Cordova-проект: config.xml из архива. Данные берутся из него."))
 		m.settingsAppButton.Disable()
 	} else {
-		m.detectLabel.SetText("HTML5-проект: index.html в корне архива.")
+		m.detectLabel.SetText(t("HTML5-проект: index.html в корне архива."))
 		m.settingsAppButton.Enable()
 	}
 	m.updateSummary(meta)
@@ -638,18 +702,18 @@ func (m *mainUI) updateSummary(meta appMeta) {
 		return
 	}
 	if meta.Cordova {
-		m.summary.SetText(fmt.Sprintf("%s\n%s · версия %s (%d)",
+		m.summary.SetText(tf("%s\n%s · версия %s (%d)",
 			meta.Name, meta.ID, meta.Version, meta.Code))
 		return
 	}
-	m.summary.SetText(fmt.Sprintf("%s\n%s · %s (%d)\nAndroid %d…%d",
+	m.summary.SetText(tf("%s\n%s · %s (%d)\nAndroid %d…%d",
 		meta.Name, meta.ID, meta.Version, meta.Code,
 		metaMinSDK(meta.MinSDK), metaTargetSDK(meta.TargetSDK)))
 }
 
 func (m *mainUI) chooseKeystore() {
 	m.browseFile(fileDialogOptions{
-		Title:   "Выберите файл подписи",
+		Title:   t("Выберите файл подписи"),
 		Filters: []fileFilter{{Label: "Keystore", Patterns: []string{"*.keystore", "*.jks"}}},
 	}, func(path string) {
 		m.ksEntry.SetText(path)
@@ -661,22 +725,22 @@ func (m *mainUI) request() (buildRequest, error) {
 	zipPath, meta := m.zipPath, m.meta
 	m.mu.Unlock()
 	if zipPath == "" || meta.root == "" {
-		return buildRequest{}, errors.New("сначала выберите ZIP-архив")
+		return buildRequest{}, errors.New(t("сначала выберите ZIP-архив"))
 	}
 	bt := m.selectedBuildType()
 	req := buildRequest{bt: bt, projectRoot: meta.root, zipPath: zipPath, meta: meta}
 	if !meta.Cordova {
 		if req.meta.Name == "" {
-			return req, errors.New("укажите название приложения")
+			return req, errors.New(t("укажите название приложения"))
 		}
 		if !idPattern.MatchString(req.meta.ID) {
-			return req, errors.New("ID приложения должен выглядеть как com.example.app")
+			return req, errors.New(t("ID приложения должен выглядеть как com.example.app"))
 		}
 		if !verPattern.MatchString(req.meta.Version) {
-			return req, errors.New("версия должна выглядеть как 1.0.0")
+			return req, errors.New(t("версия должна выглядеть как 1.0.0"))
 		}
 		if req.meta.Code <= 0 {
-			return req, errors.New("код версии должен быть положительным числом")
+			return req, errors.New(t("код версии должен быть положительным числом"))
 		}
 	}
 	if bt.signed {
@@ -685,10 +749,10 @@ func (m *mainUI) request() (buildRequest, error) {
 		req.storePass = m.storePass.Text
 		req.keyPass = m.keyPass.Text
 		if !fileExists(req.keystorePath) {
-			return req, errors.New("выберите существующий файл .keystore или .jks для подписи")
+			return req, errors.New(t("выберите существующий файл .keystore или .jks для подписи"))
 		}
 		if req.alias == "" || req.storePass == "" {
-			return req, errors.New("заполните alias и пароль хранилища")
+			return req, errors.New(t("заполните alias и пароль хранилища"))
 		}
 		if req.keyPass == "" {
 			req.keyPass = req.storePass
@@ -708,7 +772,7 @@ func (m *mainUI) startBuild() {
 		return
 	}
 	m.setBusy(true)
-	m.logf("--- сборка: %s", req.bt.title)
+	m.logLocalized("--- сборка: %s", t(req.bt.title))
 
 	go func() {
 		path, buildErr := m.runBuild(ctx, req)
@@ -717,14 +781,14 @@ func (m *mainUI) startBuild() {
 			m.setBusy(false)
 			if buildErr != nil {
 				if errors.Is(buildErr, context.Canceled) {
-					m.logf("Сборка отменена пользователем")
+					m.logLocalized("Сборка отменена пользователем")
 					return
 				}
-				m.logf("ОШИБКА: %s", buildErr)
+				m.logLocalized("ОШИБКА: %s", buildErr)
 				m.showError(buildErr)
 				return
 			}
-			m.logf("Готово: %s", path)
+			m.logLocalized("Готово: %s", path)
 			m.showResult(path)
 		})
 	}()
@@ -743,7 +807,7 @@ func buildAPK(ctx context.Context, req buildRequest, tc *toolchain, log func(str
 	}
 	if tc.CordovaJS == "" || !fileExists(tc.CordovaJS) {
 		if status != nil {
-			status("Установка Cordova CLI…")
+			status(t("Установка Cordova CLI…"))
 		}
 		if err := tc.installCordova(ctx, func(format string, args ...any) { log(fmt.Sprintf(format, args...)) }); err != nil {
 			return "", err
@@ -756,7 +820,7 @@ func buildAPK(ctx context.Context, req buildRequest, tc *toolchain, log func(str
 		}
 	} else {
 		if status != nil {
-			status("Подготовка config.xml…")
+			status(t("Подготовка config.xml…"))
 		}
 		if err := writeHTML5Project(req.projectRoot, req.meta); err != nil {
 			return "", err
@@ -767,7 +831,7 @@ func buildAPK(ctx context.Context, req buildRequest, tc *toolchain, log func(str
 	platformDir := filepath.Join(req.projectRoot, "platforms", "android")
 	if _, err := os.Stat(filepath.Join(platformDir, "cordova", "Api.js")); err != nil {
 		if status != nil {
-			status("Подготовка Android-платформы…")
+			status(t("Подготовка Android-платформы…"))
 		}
 		if _, statErr := os.Stat(platformDir); statErr == nil {
 			_ = os.RemoveAll(platformDir)
@@ -779,7 +843,7 @@ func buildAPK(ctx context.Context, req buildRequest, tc *toolchain, log func(str
 	}
 
 	if status != nil {
-		status("Сборка (" + req.bt.title + ")…")
+		status(tf("Сборка (%s)…", t(req.bt.title)))
 	}
 	args := []string{tc.CordovaJS, "build", "android", "--no-telemetry"}
 	if req.bt.release {
@@ -827,7 +891,7 @@ func (m *mainUI) onClose() {
 		m.shutdown()
 		return
 	}
-	dialog.ShowConfirm("Идёт работа", "Сборка или распаковка ещё выполняется. Прервать и закрыть программу?",
+	dialog.ShowConfirm(t("Идёт работа"), t("Сборка или распаковка ещё выполняется. Прервать и закрыть программу?"),
 		func(ok bool) {
 			if !ok {
 				return
@@ -840,7 +904,6 @@ func (m *mainUI) onClose() {
 }
 
 func (m *mainUI) shutdown() {
-	m.stopSpinner()
 	m.mu.Lock()
 	if !m.closed {
 		m.closed = true
@@ -858,7 +921,7 @@ func (m *mainUI) showError(err error) {
 	}
 	label := widget.NewLabel(err.Error())
 	label.Wrapping = fyne.TextWrapWord
-	d := dialog.NewCustom("Ошибка", "Понятно", container.NewVScroll(label), m.win)
+	d := dialog.NewCustom(t("Ошибка"), t("Понятно"), container.NewVScroll(label), m.win)
 	d.Resize(fyne.NewSize(620, 240))
 	d.Show()
 }
@@ -867,36 +930,41 @@ func (m *mainUI) showResult(path string) {
 	label := widget.NewLabel(path)
 	label.TextStyle = fyne.TextStyle{Monospace: true}
 	label.Wrapping = fyne.TextWrapWord
-	open := widget.NewButtonWithIcon("Открыть папку", theme.FolderIcon(), func() { _ = revealFile(path) })
+	open := widget.NewButtonWithIcon(t("Открыть папку"), theme.FolderIcon(), func() { _ = revealFile(path) })
 	open.Importance = widget.HighImportance
-	copyPath := widget.NewButtonWithIcon("Копировать путь", theme.ContentCopyIcon(), func() {
+	copyPath := widget.NewButtonWithIcon(t("Копировать путь"), theme.ContentCopyIcon(), func() {
 		m.win.Clipboard().SetContent(path)
 	})
 	copyPath.Importance = widget.LowImportance
 
+	successTitle := widget.NewLabelWithStyle(t("Сборка успешна"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	successIcon := widget.NewIcon(theme.NewSuccessThemedResource(theme.ConfirmIcon()))
+	successHeader := container.NewHBox(successIcon, successTitle)
+
 	content := container.NewVBox(
-		widget.NewLabelWithStyle("Сборка успешна", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		widget.NewLabel("Файл собран:"),
+		m.donateBlock(),
+		widget.NewSeparator(),
+		successHeader,
+		widget.NewLabel(t("Файл собран:")),
 		label,
 		container.NewHBox(copyPath, layout.NewSpacer(), open),
-		widget.NewSeparator(),
-		m.donateBlock(),
 	)
-	d := dialog.NewCustom("Сборка завершена", "Закрыть", content, m.win)
-	d.Resize(fyne.NewSize(700, 430))
+	d := dialog.NewCustom(t("Сборка завершена"), t("Закрыть"), content, m.win)
+	d.Resize(fyne.NewSize(700, 540))
 	d.Show()
 }
 
-// donateBlock — строка поддержки проекта: QR-код и подпись.
+// donateBlock — поддержка проекта: крупный QR-код по центру и подпись под ним.
 func (m *mainUI) donateBlock() fyne.CanvasObject {
 	qr := canvas.NewImageFromResource(fyne.NewStaticResource("donate.png", donatePNG))
 	qr.FillMode = canvas.ImageFillContain
 	qr.ScaleMode = canvas.ImageScaleSmooth
-	qrBox := container.NewGridWrap(fyne.NewSize(148, 148), qr)
+	qrBox := container.NewGridWrap(fyne.NewSize(donateQRSize, donateQRSize), qr)
 
-	text := widget.NewLabel("Если есть желание — поддержите проект.\nНаведите камеру на QR-код и скажите спасибо.")
+	text := widget.NewLabel(t("Если есть желание — поддержите проект.\nНаведите камеру на QR-код и скажите спасибо."))
+	text.Alignment = fyne.TextAlignCenter
 	text.Wrapping = fyne.TextWrapWord
-	return container.NewHBox(qrBox, container.NewVBox(layout.NewSpacer(), text, layout.NewSpacer()))
+	return container.NewVBox(container.NewCenter(qrBox), text)
 }
 
 // ---------------------------------------------------------------- журнал
@@ -915,6 +983,11 @@ func (m *mainUI) logf(format string, args ...any) {
 	m.mu.Unlock()
 }
 
+// logLocalized пишет в журнал строку на текущем языке интерфейса.
+func (m *mainUI) logLocalized(template string, args ...any) {
+	m.logf("%s", tf(template, args...))
+}
+
 // logLine принимает готовую строку вывода дочернего процесса.
 func (m *mainUI) logLine(line string) { m.logf("%s", line) }
 
@@ -922,6 +995,17 @@ func (m *mainUI) logText() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return strings.Join(m.logLines, "\n")
+}
+
+// clearLog опустошает журнал: и буфер, и поле на экране.
+func (m *mainUI) clearLog() {
+	m.mu.Lock()
+	m.logLines = nil
+	m.dirty = true
+	m.mu.Unlock()
+	if m.logEntry != nil {
+		m.logEntry.SetText("")
+	}
 }
 
 func (m *mainUI) flushLoop() {
@@ -950,10 +1034,10 @@ func (m *mainUI) flushLoop() {
 
 func (m *mainUI) saveLog() {
 	m.browseFile(fileDialogOptions{
-		Title:    "Сохранить журнал",
+		Title:    t("Сохранить журнал"),
 		Save:     true,
 		FileName: "saturn-build.log",
-		Filters:  []fileFilter{{Label: "Журнал сборки", Patterns: []string{"*.log", "*.txt"}}},
+		Filters:  []fileFilter{{Label: t("Журнал сборки"), Patterns: []string{"*.log", "*.txt"}}},
 	}, func(path string) {
 		if err := os.WriteFile(path, []byte(m.logText()), 0o644); err != nil {
 			m.showError(err)
@@ -970,6 +1054,7 @@ type toolchain struct {
 	CordovaJS      string
 	JavaHome       string
 	SDKHome        string
+	GradleHome     string
 	GradleUserHome string
 }
 
@@ -977,16 +1062,24 @@ func detectToolchain() *toolchain {
 	deps := depsRoot()
 	tc := &toolchain{}
 
-	if node := firstFile(filepath.Join(deps, "toolchains", "node", "*", "node.exe")); node != "" {
-		tc.NodeExe = node
-	} else if node, err := exec.LookPath("node"); err == nil {
-		tc.NodeExe = node
+	tc.NodeExe = firstExisting(
+		firstFile(filepath.Join(deps, "toolchains", "node", "*", "node.exe")),
+		firstFile(filepath.Join(deps, "toolchains", "node", "*", "bin", "node")),
+		firstFile(filepath.Join(deps, "toolchains", "node", "*", "node")),
+		filepath.Join(deps, "node", "node.exe"),
+		filepath.Join(deps, "node", "bin", "node"),
+	)
+	if tc.NodeExe == "" {
+		if node, err := exec.LookPath("node"); err == nil {
+			tc.NodeExe = node
+		}
 	}
 	if tc.NodeExe != "" {
 		tc.NodeDir = filepath.Dir(tc.NodeExe)
 		for _, candidate := range []string{
 			filepath.Join(tc.NodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
 			filepath.Join(tc.NodeDir, "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+			filepath.Join(filepath.Dir(tc.NodeDir), "lib", "node_modules", "npm", "bin", "npm-cli.js"),
 		} {
 			if fileExists(candidate) {
 				tc.NpmJS = candidate
@@ -994,15 +1087,28 @@ func detectToolchain() *toolchain {
 			}
 		}
 	}
-	tc.CordovaJS = firstFile(filepath.Join(deps, "toolchains", "cordova", "*", "node_modules", "cordova", "bin", "cordova"))
-	if tc.CordovaJS == "" {
-		tc.CordovaJS = firstFile(filepath.Join(deps, "cordova-cli", "node_modules", "cordova", "bin", "cordova"))
-	}
+	tc.CordovaJS = firstExisting(
+		firstFile(filepath.Join(deps, "toolchains", "cordova", "*", "node_modules", "cordova", "bin", "cordova")),
+		firstFile(filepath.Join(deps, "cordova-cli", "node_modules", "cordova", "bin", "cordova")),
+		firstFile(filepath.Join(deps, "node", "node_modules", "cordova", "bin", "cordova")),
+		firstFile(filepath.Join(deps, "node", "lib", "node_modules", "cordova", "bin", "cordova")),
+	)
 
 	tc.JavaHome = javaHomeFromEnv()
 	if tc.JavaHome == "" {
-		if java := firstFile(filepath.Join(deps, "toolchains", "jdk", "*", "bin", "java.exe")); java != "" {
+		if java := firstExisting(
+			firstFile(filepath.Join(deps, "toolchains", "jdk", "*", "bin", "java.exe")),
+			firstFile(filepath.Join(deps, "toolchains", "jdk", "*", "bin", "java")),
+		); java != "" {
 			tc.JavaHome = filepath.Dir(filepath.Dir(java))
+		}
+	}
+	if tc.JavaHome == "" {
+		for _, candidate := range []string{filepath.Join(deps, "jdk", "bin", "java.exe"), filepath.Join(deps, "jdk", "bin", "java")} {
+			if fileExists(candidate) {
+				tc.JavaHome = filepath.Dir(filepath.Dir(candidate))
+				break
+			}
 		}
 	}
 	if tc.JavaHome == "" {
@@ -1011,22 +1117,49 @@ func detectToolchain() *toolchain {
 		}
 	}
 
+	var sdkCandidates []string
 	for _, candidate := range []string{
 		os.Getenv("ANDROID_HOME"),
 		os.Getenv("ANDROID_SDK_ROOT"),
 		filepath.Join(deps, "android-sdk"),
 		filepath.Join(localAppData(), "Android", "Sdk"),
 	} {
-		if candidate != "" && len(glob(candidate+"/platforms/*")) > 0 {
+		if candidate != "" {
+			sdkCandidates = append(sdkCandidates, candidate)
+		}
+	}
+	var sdkFallback string
+	for _, candidate := range sdkCandidates {
+		if len(glob(filepath.Join(candidate, "platforms", "*"))) == 0 {
+			continue
+		}
+		if sdkFallback == "" {
+			sdkFallback = candidate
+		}
+		if len(glob(filepath.Join(candidate, "build-tools", "*", "aapt2*"))) > 0 {
 			tc.SDKHome = candidate
 			break
 		}
 	}
+	if tc.SDKHome == "" {
+		tc.SDKHome = sdkFallback
+	}
 
-	if gradleHome := filepath.Join(deps, "gradle-user-home"); dirExists(gradleHome) {
-		tc.GradleUserHome = gradleHome
+	tc.GradleHome = gradleHome()
+	if gradleUserHome := filepath.Join(deps, "gradle-user-home"); dirExists(gradleUserHome) {
+		tc.GradleUserHome = gradleUserHome
 	}
 	return tc
+}
+
+// firstExisting возвращает первый существующий файл из списка.
+func firstExisting(candidates ...string) string {
+	for _, candidate := range candidates {
+		if candidate != "" && fileExists(candidate) {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func (tc *toolchain) missingItems() []string {
@@ -1056,13 +1189,13 @@ func (tc *toolchain) missingItems() []string {
 func (tc *toolchain) require() error {
 	var problems []string
 	if tc.NodeExe == "" {
-		problems = append(problems, "Node.js не найден. Установите Node.js 20+ или верните каталог зависимостей.")
+		problems = append(problems, t("Node.js не найден. Установите Node.js 20+ или верните каталог зависимостей."))
 	}
 	if tc.JavaHome == "" {
-		problems = append(problems, "JDK не найден. Установите JDK 17+ или задайте JAVA_HOME.")
+		problems = append(problems, t("JDK не найден. Установите JDK 17+ или задайте JAVA_HOME."))
 	}
 	if tc.SDKHome == "" {
-		problems = append(problems, "Android SDK не найден. Задайте ANDROID_HOME с platforms и build-tools.")
+		problems = append(problems, t("Android SDK не найден. Задайте ANDROID_HOME с platforms и build-tools."))
 	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "\n"))
@@ -1072,20 +1205,20 @@ func (tc *toolchain) require() error {
 
 func (tc *toolchain) installCordova(ctx context.Context, log func(string, ...any)) error {
 	if tc.NodeExe == "" {
-		return errors.New("Node.js не найден: без него нельзя установить Cordova CLI")
+		return errors.New(t("Node.js не найден: без него нельзя установить Cordova CLI"))
 	}
 	if tc.NpmJS == "" {
-		return errors.New("npm не найден рядом с Node.js")
+		return errors.New(t("npm не найден рядом с Node.js"))
 	}
 	dir := filepath.Join(depsRoot(), "cordova-cli")
-	log("Установка Cordova CLI в %s (нужен интернет)…", dir)
+	log(t("Установка Cordova CLI в %s (нужен интернет)…"), dir)
 	args := []string{tc.NpmJS, "install", "--prefix", dir, "cordova@13", "--no-audit", "--no-fund"}
 	if err := runCommand(ctx, depsRoot(), tc.env(), tc.NodeExe, args, func(line string) { log("%s", line) }); err != nil {
-		return fmt.Errorf("не удалось установить Cordova CLI: %w", err)
+		return fmt.Errorf(t("не удалось установить Cordova CLI: %w"), err)
 	}
 	tc.CordovaJS = filepath.Join(dir, "node_modules", "cordova", "bin", "cordova")
 	if !fileExists(tc.CordovaJS) {
-		return errors.New("Cordova CLI установлен, но файл запуска не найден")
+		return errors.New(t("Cordova CLI установлен, но файл запуска не найден"))
 	}
 	return nil
 }
@@ -1101,6 +1234,7 @@ func (tc *toolchain) env() []string {
 	set("ANDROID_HOME", tc.SDKHome)
 	set("ANDROID_SDK_ROOT", tc.SDKHome)
 	set("GRADLE_USER_HOME", tc.GradleUserHome)
+	set("GRADLE_HOME", tc.GradleHome)
 	set("CI", "1")
 	if current := os.Getenv("JAVA_TOOL_OPTIONS"); !strings.Contains(current, "-Dfile.encoding=UTF-8") {
 		set("JAVA_TOOL_OPTIONS", strings.TrimSpace(current+" -Dfile.encoding=UTF-8"))
@@ -1115,6 +1249,9 @@ func (tc *toolchain) env() []string {
 	}
 	if tc.SDKHome != "" {
 		paths = append(paths, filepath.Join(tc.SDKHome, "platform-tools"), filepath.Join(tc.SDKHome, "cmdline-tools", "latest", "bin"))
+	}
+	if tc.GradleHome != "" {
+		paths = append(paths, filepath.Join(tc.GradleHome, "bin"))
 	}
 	paths = append(paths, glob(filepath.Join(depsRoot(), "toolchains", "gradle", "*", "bin"))...)
 	if existing := os.Getenv("PATH"); existing != "" {
@@ -1180,17 +1317,17 @@ func prepareProject(ctx context.Context, zipPath string) (string, appMeta, error
 		meta.root = root
 		return root, meta, nil
 	}
-	return "", meta, errors.New("в архиве нет index.html или config.xml — это не HTML5/Cordova проект")
+	return "", meta, errors.New(t("в архиве нет index.html или config.xml — это не HTML5/Cordova проект"))
 }
 
 func extractZip(ctx context.Context, zipPath, dst string) error {
 	reader, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return fmt.Errorf("не удалось открыть ZIP: %w", err)
+		return fmt.Errorf(t("не удалось открыть ZIP: %w"), err)
 	}
 	defer reader.Close()
 	if len(reader.File) == 0 {
-		return errors.New("архив пуст")
+		return errors.New(t("архив пуст"))
 	}
 	prefix := commonPrefix(reader.File)
 
@@ -1204,7 +1341,7 @@ func extractZip(ctx context.Context, zipPath, dst string) error {
 		}
 		full, ok := zipEntryName(file)
 		if !ok {
-			return fmt.Errorf("недопустимый путь в архиве: %s", file.Name)
+			return fmt.Errorf(t("недопустимый путь в архиве: %s"), file.Name)
 		}
 		if file.FileInfo().IsDir() || file.Mode()&os.ModeSymlink != 0 {
 			continue
@@ -1215,7 +1352,7 @@ func extractZip(ctx context.Context, zipPath, dst string) error {
 		}
 		target := filepath.Join(dst, filepath.FromSlash(name))
 		if !strings.HasPrefix(target, cleanDst) {
-			return fmt.Errorf("недопустимый путь в архиве: %s", file.Name)
+			return fmt.Errorf(t("недопустимый путь в архиве: %s"), file.Name)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
@@ -1313,10 +1450,10 @@ func readCordovaMeta(path string) (appMeta, error) {
 	}
 	var widget widgetXML
 	if err := xml.Unmarshal(data, &widget); err != nil {
-		return appMeta{}, fmt.Errorf("config.xml не читается: %w", err)
+		return appMeta{}, fmt.Errorf(t("config.xml не читается: %w"), err)
 	}
 	if strings.TrimSpace(widget.ID) == "" {
-		return appMeta{}, errors.New("в config.xml нет id приложения")
+		return appMeta{}, errors.New(t("в config.xml нет id приложения"))
 	}
 	meta := appMeta{
 		ID:      strings.TrimSpace(widget.ID),
@@ -1350,13 +1487,14 @@ func html5Meta(stem string) appMeta {
 		id = "com.example.myapp"
 	}
 	return appMeta{
-		Name:      name,
-		ID:        id,
-		Version:   "1.0.0",
-		Code:      1,
-		MinSDK:    defaultMinSDK,
-		TargetSDK: googlePlayAPI,
-		Whitelist: defaultWhitelist,
+		Name:        name,
+		ID:          id,
+		Version:     "1.0.0",
+		Code:        1,
+		MinSDK:      defaultMinSDK,
+		TargetSDK:   googlePlayAPI,
+		Orientation: defaultOrientation,
+		Whitelist:   defaultWhitelist,
 	}
 }
 
@@ -1404,14 +1542,15 @@ func writeHTML5Project(root string, meta appMeta) error {
 	}
 	builder.WriteString(fmt.Sprintf("  <preference name=\"android-minSdkVersion\" value=\"%d\" />\n", metaMinSDK(meta.MinSDK)))
 	builder.WriteString(fmt.Sprintf("  <preference name=\"android-targetSdkVersion\" value=\"%d\" />\n", metaTargetSDK(meta.TargetSDK)))
-	builder.WriteString("  <preference name=\"Orientation\" value=\"default\" />\n")
+	builder.WriteString(fmt.Sprintf("  <preference name=\"Orientation\" value=\"%s\" />\n", escape(orientationValue(meta.Orientation))))
 	builder.WriteString("  <preference name=\"Fullscreen\" value=\"false\" />\n")
 
 	if icon := copyImage(meta.IconPath, filepath.Join(root, "icon.png")); icon != "" {
 		builder.WriteString("  <icon src=\"icon.png\" />\n")
 	}
 	if splash := copyImage(meta.SplashPath, filepath.Join(root, "splash.png")); splash != "" {
-		builder.WriteString("  <splash src=\"splash.png\" />\n")
+		// Cordova Android 12+ рисует заставку через Android 12 SplashScreen API.
+		builder.WriteString(fmt.Sprintf("  <preference name=\"AndroidWindowSplashScreenAnimatedIcon\" value=\"%s\" />\n", escape(splash)))
 	}
 	builder.WriteString("</widget>\n")
 
@@ -1421,15 +1560,80 @@ func writeHTML5Project(root string, meta appMeta) error {
 	return ensurePackageJSON(root)
 }
 
-// copyImage копирует картинку в проект и возвращает её имя внутри проекта.
+// roundedIconResource возвращает копию картинки со скруглёнными углами.
+func roundedIconResource(name string, data []byte, radius float64) fyne.Resource {
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return fyne.NewStaticResource(name, data)
+	}
+	bounds := decoded.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	source := image.NewRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(source, source.Bounds(), decoded, bounds.Min, draw.Src)
+
+	rounded := image.NewRGBA(source.Bounds())
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			pixel := source.RGBAAt(x, y)
+			coverage := roundedRectCoverage(float64(x)+0.5, float64(y)+0.5, float64(width), float64(height), radius)
+			pixel.A = uint8(math.Round(float64(pixel.A) * coverage))
+			rounded.SetRGBA(x, y, pixel)
+		}
+	}
+
+	var buffer bytes.Buffer
+	if err := png.Encode(&buffer, rounded); err != nil {
+		return fyne.NewStaticResource(name, data)
+	}
+	return fyne.NewStaticResource(name, buffer.Bytes())
+}
+
+// roundedRectCoverage — доля пикселя внутри прямоугольника со скруглением r.
+func roundedRectCoverage(px, py, width, height, radius float64) float64 {
+	halfWidth, halfHeight := width/2, height/2
+	qx := math.Abs(px-halfWidth) - (halfWidth - radius)
+	qy := math.Abs(py-halfHeight) - (halfHeight - radius)
+	outside := math.Hypot(math.Max(qx, 0), math.Max(qy, 0))
+	inside := math.Min(math.Max(qx, qy), 0)
+	distance := outside + inside - radius
+	return math.Max(0, math.Min(1, 0.5-distance))
+}
+
+// copyImage копирует картинку в проект, по возможности перекодируя её в PNG,
+// и возвращает её имя внутри проекта.
 func copyImage(source, target string) string {
 	if source == "" || !fileExists(source) {
 		return ""
 	}
-	if err := copyFile(source, target); err != nil {
-		return ""
+	if err := writePNGImage(source, target); err != nil {
+		if err := copyFile(source, target); err != nil {
+			return ""
+		}
 	}
 	return filepath.Base(target)
+}
+
+// writePNGImage перекодирует PNG/JPEG в PNG: Cordova надёжно принимает
+// иконку и splash только в этом формате.
+func writePNGImage(source, target string) error {
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	decoded, _, err := image.Decode(in)
+	if err != nil {
+		return err
+	}
+	out, err := os.Create(target)
+	if err != nil {
+		return err
+	}
+	if err := png.Encode(out, decoded); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func ensurePackageJSON(root string) error {
@@ -1488,7 +1692,7 @@ func findArtifact(root string, bt buildType) (string, error) {
 		return nil
 	})
 	if err != nil || best == "" {
-		return "", errors.New("готовый файл не найден: смотрите журнал сборки")
+		return "", errors.New(t("готовый файл не найден: смотрите журнал сборки"))
 	}
 	return best, nil
 }
@@ -1572,13 +1776,27 @@ func (s *lineSink) flush() {
 }
 
 func runCommand(ctx context.Context, dir string, env []string, exe string, args []string, emit func(string)) error {
+	return runCommandInput(ctx, dir, env, exe, args, "", emit)
+}
+
+// runCommandInput как runCommand, но умеет передать программе стандартный ввод
+// (нужно sdkmanager для подтверждения лицензий).
+func runCommandInput(ctx context.Context, dir string, env []string, exe string, args []string, input string, emit func(string)) error {
 	if emit != nil {
 		emit("> " + strings.Join(append([]string{filepath.Base(exe)}, redact(args)...), " "))
 	}
-	cmd := exec.Command(exe, args...)
+	commandExe, commandArgs := exe, args
+	if runtime.GOOS == "windows" && isBatchFile(exe) {
+		commandExe = "cmd.exe"
+		commandArgs = append([]string{"/c", "call", exe}, args...)
+	}
+	cmd := exec.Command(commandExe, commandArgs...)
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.SysProcAttr = hiddenWindow()
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
 	sink := &lineSink{emit: emit}
 	cmd.Stdout = sink
 	cmd.Stderr = sink
@@ -1614,13 +1832,38 @@ func redact(args []string) []string {
 	return result
 }
 
+// isBatchFile сообщает, нужен ли cmd.exe для запуска (sdkmanager.bat).
+func isBatchFile(path string) bool {
+	lower := strings.ToLower(path)
+	return strings.HasSuffix(lower, ".bat") || strings.HasSuffix(lower, ".cmd")
+}
+
 // ---------------------------------------------------------------- пути
 
 func depsRoot() string {
 	if custom := strings.TrimSpace(os.Getenv("SATURN_DEPS")); custom != "" {
 		return custom
 	}
+	depsMu.RLock()
+	override := depsOverride
+	depsMu.RUnlock()
+	if override != "" {
+		return override
+	}
 	return filepath.Join(cacheDir(), "Saturn Builder", "dependencies")
+}
+
+// setDepsRoot задаёт каталог зависимостей, выбранный пользователем.
+func setDepsRoot(dir string) {
+	depsMu.Lock()
+	depsOverride = strings.TrimSpace(dir)
+	depsMu.Unlock()
+}
+
+func currentDepsOverride() string {
+	depsMu.RLock()
+	defer depsMu.RUnlock()
+	return depsOverride
 }
 
 func cacheDir() string {

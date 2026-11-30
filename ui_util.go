@@ -4,6 +4,8 @@ import (
 	"image/color"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 )
 
 // Цвета индикатора состояния инструментов.
@@ -12,32 +14,73 @@ var (
 	toolchainMissingColor = color.NRGBA{R: 0xE5, G: 0x48, B: 0x4D, A: 0xFF}
 )
 
-// fixedHeight растягивает единственный элемент на всю ширину и задаёт ему
-// минимальную высоту — так поля выбора выглядят крупнее стандартных.
-type fixedHeight struct {
+// hSpacer — прозрачная распорка заданной ширины внутри HBox.
+func hSpacer(width float32) fyne.CanvasObject {
+	return container.NewGridWrap(fyne.NewSize(width, 1), canvas.NewRectangle(color.Transparent))
+}
+
+// fixedBand рисует единственный элемент узкой полосой заданной высоты.
+type fixedBand struct {
 	height float32
 }
 
-func (f fixedHeight) MinSize(objects []fyne.CanvasObject) fyne.Size {
-	var width, min float32
+func (f fixedBand) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	var width float32
+	for _, obj := range objects {
+		if obj.Visible() {
+			width = fyne.Max(width, obj.MinSize().Width)
+		}
+	}
+	return fyne.NewSize(width, f.height)
+}
+
+func (f fixedBand) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	height := fyne.Min(f.height, size.Height)
+	for _, obj := range objects {
+		if !obj.Visible() {
+			continue
+		}
+		obj.Resize(fyne.NewSize(size.Width, height))
+		obj.Move(fyne.NewPos(0, (size.Height-height)/2))
+	}
+}
+
+// tightVBox укладывает элементы друг под другом с маленьким зазором —
+// название и подпись в шапке должны стоять ближе обычного VBox.
+type tightVBox struct {
+	gap float32
+}
+
+func (t tightVBox) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	var width, height float32
+	visible := 0
 	for _, obj := range objects {
 		if !obj.Visible() {
 			continue
 		}
 		size := obj.MinSize()
 		width = fyne.Max(width, size.Width)
-		min = fyne.Max(min, size.Height)
+		height += size.Height
+		visible++
 	}
-	return fyne.NewSize(width, fyne.Max(min, f.height))
+	if visible > 1 {
+		height += t.gap * float32(visible-1)
+	}
+	return fyne.NewSize(width, height)
 }
 
-func (f fixedHeight) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+func (t tightVBox) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	var y float32
 	for _, obj := range objects {
 		if !obj.Visible() {
+			obj.Move(fyne.NewPos(0, y))
+			obj.Resize(fyne.NewSize(0, 0))
 			continue
 		}
-		obj.Resize(fyne.NewSize(size.Width, fyne.Max(size.Height, f.height)))
-		obj.Move(fyne.NewPos(0, 0))
+		height := obj.MinSize().Height
+		obj.Resize(fyne.NewSize(size.Width, height))
+		obj.Move(fyne.NewPos(0, y))
+		y += height + t.gap
 	}
 }
 

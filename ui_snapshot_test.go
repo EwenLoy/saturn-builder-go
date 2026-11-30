@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
@@ -32,17 +33,9 @@ func TestSnapshotUI(t *testing.T) {
 	img := w.Canvas().Capture()
 	writePNG(t, filepath.Join(".tmp", "ui_test.png"), img)
 
-	// Анимация загрузки поверх журнала.
-	if m.spinner != nil && m.spinnerLayer != nil {
-		m.spinnerLayer.Show()
-		m.spinnerLayer.Refresh()
-		img = w.Canvas().Capture()
-		writePNG(t, filepath.Join(".tmp", "ui_spinner.png"), img)
-		m.spinnerLayer.Hide()
-	}
-
 	// Состояние после загрузки архива.
 	m.archiveZone.SetArchive("my-app.zip", `C:\projects\my-app.zip`)
+	m.zipPath = `C:\projects\my-app.zip`
 	m.detectLabel.SetText("HTML5-проект: index.html в корне архива.")
 	m.meta = html5Meta("my-app")
 	m.meta.root = `C:\projects\my-app`
@@ -50,8 +43,29 @@ func TestSnapshotUI(t *testing.T) {
 	m.appBox.Show()
 	m.settingsScroll.Refresh()
 	m.buildButton.Enable()
+	m.cancelButton.Enable()
+	m.progressBox.Show()
+	m.progress.Start()
+	m.appBox.Refresh()
+	time.Sleep(300 * time.Millisecond)
 	img = w.Canvas().Capture()
 	writePNG(t, filepath.Join(".tmp", "ui_loaded.png"), img)
+	m.progress.Stop()
+	m.progressBox.Hide()
+
+	// Окно настроек: переключатель языка и пересборка окна на английском.
+	m.applyLanguage(languageEN)
+	time.Sleep(150 * time.Millisecond)
+	img = w.Canvas().Capture()
+	writePNG(t, filepath.Join(".tmp", "ui_loaded_en.png"), img)
+	test.Tap(m.settingsButton)
+	img = w.Canvas().Capture()
+	writePNG(t, filepath.Join(".tmp", "ui_settings_en.png"), img)
+	if m.settingsDialog != nil {
+		m.settingsDialog.Hide()
+		m.settingsDialog = nil
+	}
+	m.applyLanguage(languageRU)
 
 	// Окно «Настройки приложения».
 	m.showAppSettings()
@@ -73,6 +87,31 @@ func TestSnapshotUI(t *testing.T) {
 	m2.showResult(`C:\Users\loban\Downloads\Saturn Builder\com-company-name-1.0.0-1000000-debug.apk`)
 	img = w2.Canvas().Capture()
 	writePNG(t, filepath.Join(".tmp", "ui_result.png"), img)
+
+	// Окно первого запуска без зависимостей.
+	m3 := &mainUI{tc: &toolchain{}}
+	w3 := test.NewWindow(m3.buildUI())
+	defer w3.Close()
+	m3.win = w3
+	w3.Resize(fyne.NewSize(1280, 860))
+	m3.showWelcome()
+	img = w3.Canvas().Capture()
+	writePNG(t, filepath.Join(".tmp", "ui_welcome.png"), img)
+
+	// Окно установки зависимостей: прогресс и журнал.
+	if m3.welcomeDialog != nil {
+		m3.welcomeDialog.Hide()
+		m3.welcomeDialog = nil
+	}
+	install := newInstallDialog(m3, func() {})
+	install.show()
+	install.status.SetText("Скачивание Node.js… 42%")
+	install.bar.SetValue(0.42)
+	install.logView.SetText("=== Node.js ===\nСкачивание Node.js… 42%\nhttps://nodejs.org/dist/v20.18.0/node-v20.18.0-win-x64.zip")
+	img = w3.Canvas().Capture()
+	writePNG(t, filepath.Join(".tmp", "ui_install.png"), img)
+	install.closed = true
+	install.dlg.Hide()
 
 	t.Logf("снимки в .tmp")
 }

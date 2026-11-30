@@ -1,5 +1,5 @@
 param(
-    [string]$Exe = "bin\saturn.exe",
+    [string]$Exe = "bin\Saturn Builder.exe",
     [string]$Out = "bin\shot.png",
     [int]$WaitSeconds = 8,
     [string]$Archive = ""

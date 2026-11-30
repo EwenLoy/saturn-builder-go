@@ -23,6 +23,9 @@ const (
 	dropActiveSubtitle = "Нужен файл с расширением .zip"
 )
 
+// dropLoadedIcon — зелёная галочка в области, когда архив уже выбран.
+var dropLoadedIcon = theme.NewSuccessThemedResource(theme.ConfirmIcon())
+
 // dropZone — большая область с пунктирной рамкой: сюда перетаскивают ZIP,
 // а щелчок открывает системный диалог выбора файла.
 type dropZone struct {
@@ -46,10 +49,10 @@ type dropZone struct {
 func newDropZone(onTapped func()) *dropZone {
 	zone := &dropZone{onTapped: onTapped}
 	zone.icon = widget.NewIcon(theme.UploadIcon())
-	zone.title = widget.NewLabelWithStyle(dropPromptTitle,
+	zone.title = widget.NewLabelWithStyle(t(dropPromptTitle),
 		fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
 	zone.title.Wrapping = fyne.TextWrapWord
-	zone.subtitle = widget.NewLabel(dropPromptSubtitle)
+	zone.subtitle = widget.NewLabel(t(dropPromptSubtitle))
 	zone.subtitle.Alignment = fyne.TextAlignCenter
 	zone.subtitle.Importance = widget.LowImportance
 	zone.subtitle.Wrapping = fyne.TextWrapWord
@@ -71,6 +74,7 @@ func (d *dropZone) SetArchive(name, path string) {
 	if !d.dragging {
 		d.SetPrompt(name, path)
 	}
+	d.syncIcon()
 }
 
 // ClearArchive возвращает приглашение после ошибки.
@@ -78,6 +82,7 @@ func (d *dropZone) ClearArchive() {
 	d.loaded = false
 	d.archName, d.archPath = "", ""
 	d.restorePrompt()
+	d.syncIcon()
 }
 
 // SetDragging переключает вид на время перетаскивания файла над окном.
@@ -88,11 +93,25 @@ func (d *dropZone) SetDragging(active bool) {
 	d.dragging = active
 	d.hovered = active
 	if active {
-		d.SetPrompt(dropActiveTitle, dropActiveSubtitle)
+		d.SetPrompt(t(dropActiveTitle), t(dropActiveSubtitle))
 	} else {
 		d.restorePrompt()
 	}
+	d.syncIcon()
 	d.Refresh()
+}
+
+// syncIcon показывает галочку у загруженного архива и стрелку загрузки в
+// остальных состояниях.
+func (d *dropZone) syncIcon() {
+	if d.icon == nil {
+		return
+	}
+	if d.loaded && !d.dragging {
+		d.icon.SetResource(dropLoadedIcon)
+		return
+	}
+	d.icon.SetResource(theme.UploadIcon())
 }
 
 func (d *dropZone) restorePrompt() {
@@ -100,7 +119,7 @@ func (d *dropZone) restorePrompt() {
 		d.SetPrompt(d.archName, d.archPath)
 		return
 	}
-	d.SetPrompt(dropPromptTitle, dropPromptSubtitle)
+	d.SetPrompt(t(dropPromptTitle), t(dropPromptSubtitle))
 }
 
 func (d *dropZone) Tapped(*fyne.PointEvent) {

@@ -2,7 +2,9 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,6 +129,44 @@ func TestWriteHTML5Project(t *testing.T) {
 	}
 }
 
+func TestWriteHTML5ProjectAppliesSplashAndOrientation(t *testing.T) {
+	root := t.TempDir()
+	splash := filepath.Join(t.TempDir(), "my splash.png")
+	if err := os.WriteFile(splash, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meta := appMeta{
+		ID:          "com.example.app",
+		Name:        "Splash App",
+		Version:     "1.0.0",
+		Code:        1,
+		Orientation: "portrait",
+		SplashPath:  splash,
+	}
+	if err := writeHTML5Project(root, meta); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "config.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := string(data)
+	for _, want := range []string{
+		`<preference name="Orientation" value="portrait" />`,
+		`<preference name="AndroidWindowSplashScreenAnimatedIcon" value="splash.png" />`,
+	} {
+		if !strings.Contains(config, want) {
+			t.Errorf("config.xml не содержит %q", want)
+		}
+	}
+	if strings.Contains(config, "<splash ") {
+		t.Error("устаревший тег <splash> не должен попадать в config.xml")
+	}
+	if !fileExists(filepath.Join(root, "splash.png")) {
+		t.Error("картинка splash не скопирована в проект")
+	}
+}
+
 func TestFindArtifactPrefersModeAndNewest(t *testing.T) {
 	root := t.TempDir()
 	debugDir := filepath.Join(root, "platforms", "android", "app", "build", "outputs", "apk", "debug")
@@ -205,6 +245,51 @@ func TestSanitize(t *testing.T) {
 	for input, want := range cases {
 		if got := sanitize(input); got != want {
 			t.Errorf("sanitize(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestRoundedIconHasTransparentCorners(t *testing.T) {
+	resource := roundedIconResource("logo-test.png", logoPNG, headerIconRadius)
+	decoded, _, err := image.Decode(bytes.NewReader(resource.Content()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounds := decoded.Bounds()
+	if _, _, _, alpha := decoded.At(bounds.Min.X, bounds.Min.Y).RGBA(); alpha != 0 {
+		t.Fatalf("угол не прозрачный: %d", alpha)
+	}
+	centerX, centerY := bounds.Dx()/2, bounds.Dy()/2
+	if _, _, _, alpha := decoded.At(centerX, centerY).RGBA(); alpha != 0xFFFF {
+		t.Fatalf("центр иконки испорчен: %d", alpha)
+	}
+}
+
+func TestClearLogDropsPreviousArchive(t *testing.T) {
+	m := &mainUI{}
+	m.logf("старый архив")
+	m.clearLog()
+	if got := m.logText(); got != "" {
+		t.Fatalf("журнал не очищен: %q", got)
+	}
+}
+
+func TestLogLoadedArchiveWritesResult(t *testing.T) {
+	m := &mainUI{}
+	m.logLoadedArchive(`C:\apps\demo.zip`, appMeta{
+		ID:      "com.example.demo",
+		Name:    "Demo",
+		Version: "1.2.0",
+		Code:    7,
+	})
+	text := m.logText()
+	for _, want := range []string{
+		"Файл загружен: demo.zip",
+		"HTML5",
+		"Demo · com.example.demo · версия 1.2.0 (7)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("в журнале нет %q:\n%s", want, text)
 		}
 	}
 }

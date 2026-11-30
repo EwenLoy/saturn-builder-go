@@ -124,6 +124,23 @@ func TestGooglePlayTargetIsAndroid16(t *testing.T) {
 	}
 }
 
+func TestOrientationOptions(t *testing.T) {
+	for _, value := range []string{"default", "portrait", "landscape"} {
+		if got := orientationFromTitle(orientationTitle(value)); got != value {
+			t.Errorf("ориентация %q потерялась: %q", value, got)
+		}
+	}
+	if got := orientationValue("unknown"); got != defaultOrientation {
+		t.Errorf("неизвестная ориентация = %q", got)
+	}
+	if got := orientationFromTitle("Портрет"); got != "portrait" {
+		t.Errorf("Портрет = %q", got)
+	}
+	if got := orientationFromTitle("unknown"); got != defaultOrientation {
+		t.Errorf("неизвестный пункт = %q", got)
+	}
+}
+
 func TestWhitelistHosts(t *testing.T) {
 	got := whitelistHosts("http://*/*, https://example.com; https://cdn.example.com")
 	want := []string{"http://*/*", "https://example.com", "https://cdn.example.com"}

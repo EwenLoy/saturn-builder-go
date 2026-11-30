@@ -2,8 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -17,10 +15,65 @@ import (
 )
 
 const (
-	defaultMinSDK    = 24
-	defaultWhitelist = "http://*/* https://*/*"
-	iconPreviewSize  = 96
+	defaultMinSDK      = 24
+	defaultOrientation = "default"
+	defaultWhitelist   = "http://*/* https://*/*"
+	iconPreviewSize    = float32(120)
 )
+
+// orientationOptions — значения preference Orientation в config.xml.
+// Title хранится по-русски: это ключ словаря переводов, а в config.xml
+// всегда попадает Value, поэтому смена языка не влияет на проекты.
+var orientationOptions = []struct {
+	Value string
+	Title string
+}{
+	{"default", "Как в системе"},
+	{"portrait", "Портрет"},
+	{"landscape", "Ландшафт"},
+}
+
+func orientationValue(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "portrait":
+		return "portrait"
+	case "landscape":
+		return "landscape"
+	default:
+		return defaultOrientation
+	}
+}
+
+// orientationTitle возвращает переведённое название пункта для значения.
+func orientationTitle(value string) string {
+	value = orientationValue(value)
+	for _, option := range orientationOptions {
+		if option.Value == value {
+			return t(option.Title)
+		}
+	}
+	return t(orientationOptions[0].Title)
+}
+
+func orientationTitles() []string {
+	titles := make([]string, len(orientationOptions))
+	for index, option := range orientationOptions {
+		titles[index] = t(option.Title)
+	}
+	return titles
+}
+
+// orientationFromTitle принимает название пункта на текущем языке (а также
+// исходное русское) и возвращает значение для config.xml.
+func orientationFromTitle(title string) string {
+	title = strings.TrimSpace(title)
+	for _, option := range orientationOptions {
+		if option.Title == title || t(option.Title) == title {
+			return option.Value
+		}
+	}
+	return defaultOrientation
+}
 
 // sdkChoices — варианты минимальной и целевой версии Android.
 func sdkChoices() []string {
@@ -44,7 +97,7 @@ type appSettingsDialog struct {
 
 	id, name, description, version, code *widget.Entry
 	author, email, website, whitelist    *widget.Entry
-	minSDK, targetSDK                    *widget.Select
+	minSDK, targetSDK, orientation       *widget.Select
 }
 
 // showAppSettings открывает настройки приложения для HTML5-проекта.
@@ -53,11 +106,11 @@ func (m *mainUI) showAppSettings() {
 	meta := m.meta
 	m.mu.Unlock()
 	if meta.Cordova {
-		m.showError(errors.New("у Cordova-проекта данные берутся из config.xml в архиве"))
+		m.showError(errors.New(t("у Cordova-проекта данные берутся из config.xml в архиве")))
 		return
 	}
 	if meta.root == "" {
-		m.showError(errors.New("сначала выберите ZIP-архив"))
+		m.showError(errors.New(t("сначала выберите ZIP-архив")))
 		return
 	}
 
@@ -65,9 +118,9 @@ func (m *mainUI) showAppSettings() {
 	state.build()
 
 	content := container.NewBorder(nil, state.footer(), nil, nil, state.body())
-	d := dialog.NewCustomWithoutButtons("Настройки приложения", content, m.win)
+	d := dialog.NewCustomWithoutButtons(t("Настройки приложения"), content, m.win)
 	state.confirm = d
-	d.Resize(fyne.NewSize(880, 640))
+	d.Resize(fyne.NewSize(820, 680))
 	d.Show()
 }
 
@@ -76,11 +129,13 @@ func (m *mainUI) showAppSettings() {
 func (s *appSettingsDialog) build() {
 	s.iconPreview = newPreview()
 	s.splashPreview = newPreview()
-	s.iconHint = hint("")
-	s.splashHint = hint("")
+	s.iconHint = compactHint("")
+	s.iconHint.Alignment = fyne.TextAlignCenter
+	s.splashHint = compactHint("")
+	s.splashHint.Alignment = fyne.TextAlignCenter
 
 	s.id = entryWith(metaOr(s.meta.ID, "com.example.app"))
-	s.name = entryWith(metaOr(s.meta.Name, "Моё приложение"))
+	s.name = entryWith(metaOr(s.meta.Name, t("Моё приложение")))
 	s.description = entryWith(s.meta.Description)
 	s.version = entryWith(metaOr(s.meta.Version, "1.0.0"))
 	s.code = entryWith(strconv.Itoa(metaCode(s.meta.Code)))
@@ -93,6 +148,8 @@ func (s *appSettingsDialog) build() {
 	s.minSDK.SetSelected(strconv.Itoa(metaMinSDK(s.meta.MinSDK)))
 	s.targetSDK = widget.NewSelect(sdkChoices(), nil)
 	s.targetSDK.SetSelected(strconv.Itoa(metaTargetSDK(s.meta.TargetSDK)))
+	s.orientation = widget.NewSelect(orientationTitles(), nil)
+	s.orientation.SetSelected(orientationTitle(s.meta.Orientation))
 
 	s.showIcon(s.meta.IconPath)
 	s.showSplash(s.meta.SplashPath)
@@ -111,82 +168,93 @@ func newPreview() *canvas.Image {
 	return image
 }
 
-// body — картинки сверху, поля ниже в прокрутке.
+// body — слева крупные иконка и splash, справа компактные поля настроек.
 func (s *appSettingsDialog) body() fyne.CanvasObject {
-	icons := container.NewHBox(
-		container.NewVBox(
-			sectionTitle("Иконка приложения"),
-			container.NewGridWrap(fyne.NewSize(iconPreviewSize, iconPreviewSize), s.iconPreview),
-			s.iconHint,
-			container.NewHBox(
-				widget.NewButtonWithIcon("Загрузить", theme.UploadIcon(), s.pickIcon),
-				widget.NewButton("Сбросить", s.clearIcon),
-			),
-		),
-		container.NewVBox(
-			sectionTitle("Splash-экран"),
-			container.NewGridWrap(fyne.NewSize(iconPreviewSize, iconPreviewSize), s.splashPreview),
-			s.splashHint,
-			container.NewHBox(
-				widget.NewButtonWithIcon("Загрузить", theme.UploadIcon(), s.pickSplash),
-				widget.NewButton("Сбросить", s.clearSplash),
-			),
-		),
+	images := container.NewVBox(
+		imageCard(t("Иконка приложения"), s.iconPreview, s.iconHint, s.pickIcon, s.clearIcon),
+		imageCard(t("Splash-экран"), s.splashPreview, s.splashHint, s.pickSplash, s.clearSplash),
 		layout.NewSpacer(),
 	)
 
-	general := container.New(layout.NewGridLayoutWithColumns(2),
-		field("ID приложения", s.id),
-		field("Название", s.name),
-		field("Версия", s.version),
-		field("Код версии", s.code),
-		field("Описание", s.description),
-		field("Автор", s.author),
-		field("Email", s.email),
-		field("Сайт", s.website),
+	general := container.New(layout.NewGridLayoutWithColumns(3),
+		compactField(t("ID приложения"), s.id),
+		compactField(t("Название"), s.name),
+		compactField(t("Версия"), s.version),
+		compactField(t("Код версии"), s.code),
+		compactField(t("Автор"), s.author),
+		compactField("Email", s.email),
+		compactField(t("Сайт"), s.website),
+		compactField(t("Описание"), s.description),
 	)
 
-	android := container.New(layout.NewGridLayoutWithColumns(2),
-		field("Минимальная версия", s.minSDK),
-		field("Целевая версия", s.targetSDK),
-	)
-
-	properties := container.NewVBox(
-		field("Разрешённые адреса (URL whitelist)", s.whitelist),
-		hint("Через пробел или запятую: http://*/* https://*/*"),
+	android := container.New(layout.NewGridLayoutWithColumns(3),
+		compactField(t("Минимальная версия"), s.minSDK),
+		compactField(t("Целевая версия"), s.targetSDK),
+		compactField(t("Ориентация"), s.orientation),
 	)
 
 	fields := container.NewVBox(
-		sectionTitle("Общее"),
+		compactSectionTitle(t("Общее")),
 		general,
 		widget.NewSeparator(),
-		sectionTitle("Версии Android"),
+		compactSectionTitle("Android"),
 		android,
-		hint(fmt.Sprintf("Для публикации в Google Play целевая версия — %d или выше (сейчас %d).",
-			googlePlayAPI, googlePlayAPI)),
-		widget.NewSeparator(),
-		sectionTitle("Свойства"),
-		properties,
+		compactHint(tf("Для публикации в Google Play нужна целевая версия %d или выше.", googlePlayAPI)),
+		compactField(t("Разрешённые адреса (URL whitelist)"), s.whitelist),
+		compactHint(t("Через пробел или запятую: http://*/* https://*/*")),
 	)
 
 	return container.NewBorder(
-		container.NewVBox(icons, widget.NewSeparator()),
-		nil, nil, nil,
-		container.NewVScroll(fields),
+		nil, nil,
+		container.NewPadded(images),
+		nil,
+		container.NewPadded(container.NewVScroll(fields)),
 	)
 }
 
-func hint(text string) *widget.Label {
+// imageCard — крупный предпросмотр картинки с подписью и двумя кнопками.
+func imageCard(title string, preview *canvas.Image, status *widget.Label, pick, clear func()) fyne.CanvasObject {
+	previewBox := container.NewGridWrap(fyne.NewSize(iconPreviewSize, iconPreviewSize), preview)
+	content := container.NewVBox(
+		compactSectionTitle(title),
+		container.NewCenter(previewBox),
+		status,
+		container.NewHBox(
+			widget.NewButtonWithIcon(t("Загрузить"), theme.UploadIcon(), pick),
+			widget.NewButton(t("Сбросить"), clear),
+		),
+	)
+	background := canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
+	background.CornerRadius = 12
+	background.StrokeColor = theme.Color(theme.ColorNameDisabled)
+	background.StrokeWidth = 1
+	return container.NewStack(background, container.NewPadded(content))
+}
+
+func compactSectionTitle(text string) *widget.Label {
+	return widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+}
+
+func compactCaption(text string) *widget.Label {
 	label := widget.NewLabel(text)
-	label.Wrapping = fyne.TextWrapWord
+	return label
+}
+
+func compactField(label string, obj fyne.CanvasObject) fyne.CanvasObject {
+	return container.NewVBox(compactCaption(label), obj)
+}
+
+func compactHint(text string) *widget.Label {
+	label := widget.NewLabel(text)
 	label.Importance = widget.LowImportance
+	label.Wrapping = fyne.TextWrapWord
 	return label
 }
 
 func (s *appSettingsDialog) footer() fyne.CanvasObject {
-	save := widget.NewButtonWithIcon("Сохранить", theme.ConfirmIcon(), s.save)
+	save := widget.NewButtonWithIcon(t("Сохранить"), theme.ConfirmIcon(), s.save)
 	save.Importance = widget.HighImportance
-	cancel := widget.NewButtonWithIcon("Отмена", theme.CancelIcon(), func() {
+	cancel := widget.NewButtonWithIcon(t("Отмена"), theme.CancelIcon(), func() {
 		if s.confirm != nil {
 			s.confirm.Hide()
 		}
@@ -200,8 +268,8 @@ func (s *appSettingsDialog) footer() fyne.CanvasObject {
 
 func (s *appSettingsDialog) pickIcon() {
 	s.ui.browseFile(fileDialogOptions{
-		Title:   "Иконка приложения",
-		Filters: []fileFilter{{Label: "Картинки", Patterns: []string{"*.png", "*.jpg", "*.jpeg"}}},
+		Title:   t("Иконка приложения"),
+		Filters: []fileFilter{{Label: t("Картинки"), Patterns: []string{"*.png", "*.jpg", "*.jpeg"}}},
 	}, func(path string) {
 		s.meta.IconPath = path
 		s.showIcon(path)
@@ -215,8 +283,8 @@ func (s *appSettingsDialog) clearIcon() {
 
 func (s *appSettingsDialog) pickSplash() {
 	s.ui.browseFile(fileDialogOptions{
-		Title:   "Splash-экран",
-		Filters: []fileFilter{{Label: "Картинки", Patterns: []string{"*.png", "*.jpg", "*.jpeg"}}},
+		Title:   t("Splash-экран"),
+		Filters: []fileFilter{{Label: t("Картинки"), Patterns: []string{"*.png", "*.jpg", "*.jpeg"}}},
 	}, func(path string) {
 		s.meta.SplashPath = path
 		s.showSplash(path)
@@ -231,19 +299,23 @@ func (s *appSettingsDialog) clearSplash() {
 func (s *appSettingsDialog) showIcon(path string) {
 	setPreview(s.iconPreview, path)
 	if path == "" {
-		s.iconHint.SetText(fmt.Sprintf("%d × %d, можно не задавать", iconPreviewSize, iconPreviewSize))
+		s.iconHint.Importance = widget.MediumImportance
+		s.iconHint.SetText(t("не задана"))
 		return
 	}
-	s.iconHint.SetText("Выбрано: " + filepath.Base(path))
+	s.iconHint.Importance = widget.SuccessImportance
+	s.iconHint.SetText(t("Файл выбран"))
 }
 
 func (s *appSettingsDialog) showSplash(path string) {
 	setPreview(s.splashPreview, path)
 	if path == "" {
-		s.splashHint.SetText("не задан")
+		s.splashHint.Importance = widget.MediumImportance
+		s.splashHint.SetText(t("не задан"))
 		return
 	}
-	s.splashHint.SetText("Выбрано: " + filepath.Base(path))
+	s.splashHint.Importance = widget.SuccessImportance
+	s.splashHint.SetText(t("Файл выбран"))
 }
 
 func setPreview(image *canvas.Image, path string) {
@@ -273,7 +345,7 @@ func (s *appSettingsDialog) save() {
 	if s.confirm != nil {
 		s.confirm.Hide()
 	}
-	s.ui.logf("Настройки приложения: %s %s (%d)", meta.Name, meta.Version, meta.Code)
+	s.ui.logLocalized("Настройки приложения: %s %s (%d)", meta.Name, meta.Version, meta.Code)
 }
 
 // collect проверяет поля и возвращает новые данные приложения.
@@ -290,26 +362,27 @@ func (s *appSettingsDialog) collect() (appMeta, error) {
 
 	code, err := strconv.Atoi(strings.TrimSpace(s.code.Text))
 	if err != nil || code <= 0 {
-		return meta, errors.New("код версии должен быть положительным числом")
+		return meta, errors.New(t("код версии должен быть положительным числом"))
 	}
 	meta.Code = code
 
 	if meta.Name == "" {
-		return meta, errors.New("укажите название приложения")
+		return meta, errors.New(t("укажите название приложения"))
 	}
 	if !idPattern.MatchString(meta.ID) {
-		return meta, errors.New("ID приложения должен выглядеть как com.example.app")
+		return meta, errors.New(t("ID приложения должен выглядеть как com.example.app"))
 	}
 	if !verPattern.MatchString(meta.Version) {
-		return meta, errors.New("версия должна выглядеть как 1.0.0")
+		return meta, errors.New(t("версия должна выглядеть как 1.0.0"))
 	}
 
 	meta.MinSDK, _ = strconv.Atoi(s.minSDK.Selected)
 	meta.TargetSDK, _ = strconv.Atoi(s.targetSDK.Selected)
 	meta.MinSDK = metaMinSDK(meta.MinSDK)
 	meta.TargetSDK = metaTargetSDK(meta.TargetSDK)
+	meta.Orientation = orientationFromTitle(s.orientation.Selected)
 	if meta.MinSDK > meta.TargetSDK {
-		return meta, errors.New("минимальная версия Android не может быть выше целевой")
+		return meta, errors.New(t("минимальная версия Android не может быть выше целевой"))
 	}
 	if meta.Whitelist == "" {
 		meta.Whitelist = defaultWhitelist

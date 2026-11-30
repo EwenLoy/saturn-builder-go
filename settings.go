@@ -47,21 +47,29 @@ func (m *mainUI) showSettings() {
 	}
 	rebuild()
 
-	refresh := widget.NewButtonWithIcon("Проверить снова", theme.ViewRefreshIcon(), rebuild)
+	refresh := widget.NewButtonWithIcon(t("Проверить снова"), theme.ViewRefreshIcon(), rebuild)
 	refresh.Importance = widget.HighImportance
-	openSDK := widget.NewButtonWithIcon("Папка SDK", theme.FolderIcon(), func() {
+	openSDK := widget.NewButtonWithIcon(t("Папка SDK"), theme.FolderIcon(), func() {
 		if !dirExists(m.tc.SDKHome) {
-			m.showError(errors.New("Android SDK не найден. Установите его или задайте ANDROID_HOME."))
+			m.showError(errors.New(t("Android SDK не найден. Установите его или задайте ANDROID_HOME.")))
 			return
 		}
 		_ = openPath(m.tc.SDKHome)
 	})
 	openSDK.Importance = widget.LowImportance
+	chooseDeps := widget.NewButtonWithIcon(t("Папка зависимостей"), theme.FolderIcon(), func() {
+		m.chooseDepsFolder(func(ok bool) {
+			if ok {
+				rebuild()
+			}
+		})
+	})
+	chooseDeps.Importance = widget.LowImportance
 
 	var d *dialog.CustomDialog
-	closeButton := widget.NewButton("Закрыть", func() { d.Hide() })
+	closeButton := widget.NewButton(t("Закрыть"), func() { d.Hide() })
 	closeButton.Importance = widget.LowImportance
-	footer := container.NewHBox(openSDK, refresh, layout.NewSpacer(), closeButton)
+	footer := container.NewHBox(openSDK, chooseDeps, refresh, layout.NewSpacer(), closeButton)
 
 	content := container.NewBorder(
 		nil,
@@ -69,8 +77,9 @@ func (m *mainUI) showSettings() {
 		nil, nil,
 		container.NewVScroll(body),
 	)
-	d = dialog.NewCustomWithoutButtons("Настройки и требования Google Play", content, m.win)
+	d = dialog.NewCustomWithoutButtons(t("Настройки и требования Google Play"), content, m.win)
 	d.Resize(fyne.NewSize(880, 680))
+	m.settingsDialog = d
 	d.Show()
 }
 
@@ -81,45 +90,62 @@ func (m *mainUI) settingsSections() []fyne.CanvasObject {
 	buildTools := androidBuildTools(tc.SDKHome)
 
 	sections := []fyne.CanvasObject{
-		sectionTitle("Требования Google Play"),
-		paragraph(fmt.Sprintf("targetSdk не ниже %d (%s) — для новых приложений и обновлений с %s.", googlePlayAPI, googlePlayAPIName, googlePlayAPISince)),
-		paragraph("Публикуются только Android App Bundle (.aab); библиотеки должны поддерживать 64 бита (arm64-v8a)."),
+		sectionTitle(t("Интерфейс")),
+		field(t("Язык интерфейса"), container.NewGridWrap(fyne.NewSize(220, 40), m.languageSelect())),
+		widget.NewSeparator(),
+		sectionTitle(t("Требования Google Play")),
+		paragraph(tf("targetSdk не ниже %d (%s) — для новых приложений и обновлений с %s.", googlePlayAPI, googlePlayAPIName, t(googlePlayAPISince))),
+		paragraph(t("Публикуются только Android App Bundle (.aab); библиотеки должны поддерживать 64 бита (arm64-v8a).")),
 	}
 
 	if containsVersion(platforms, googlePlayAPI) {
-		sections = append(sections, statusRow(true, fmt.Sprintf("Платформа android-%d установлена.", googlePlayAPI)))
+		sections = append(sections, statusRow(true, tf("Платформа android-%d установлена.", googlePlayAPI)))
 	} else {
-		sections = append(sections, statusRow(false, fmt.Sprintf("Платформа android-%d не установлена — собрать приложение под %s не получится.", googlePlayAPI, googlePlayAPIName)))
-		sections = append(sections, paragraph("Установка через sdkmanager:"), m.commandRow(sdkInstallCommand(tc), "Копировать"))
+		sections = append(sections, statusRow(false, tf("Платформа android-%d не установлена — собрать приложение под %s не получится.", googlePlayAPI, googlePlayAPIName)))
+		sections = append(sections, paragraph(t("Установка через sdkmanager:")), m.commandRow(sdkInstallCommand(tc), t("Копировать")))
 	}
 
 	sections = append(sections,
-		paragraph(fmt.Sprintf("Чтобы сборка целилась в API %d, добавьте в config.xml:", googlePlayAPI)),
-		m.commandRow(fmt.Sprintf(`<preference name="android-targetSdkVersion" value="%d" />`, googlePlayAPI), "Копировать"),
-		widget.NewHyperlink("Требования Google Play к targetSdk", parseURL(googlePlayDocsURL)),
+		paragraph(tf("Чтобы сборка целилась в API %d, добавьте в config.xml:", googlePlayAPI)),
+		m.commandRow(fmt.Sprintf(`<preference name="android-targetSdkVersion" value="%d" />`, googlePlayAPI), t("Копировать")),
+		widget.NewHyperlink(t("Требования Google Play к targetSdk"), parseURL(googlePlayDocsURL)),
 		widget.NewSeparator(),
-		sectionTitle("Инструменты"),
-		infoRow("Node.js", toolchainValue(commandVersion(tc.NodeExe, "--version"), tc.NodeExe, "не найден — нужен Node.js 20+")),
-		infoRow("npm", toolchainValue(readPackageVersion(npmPackageJSON(tc.NpmJS)), tc.NpmJS, "не найден рядом с Node.js")),
-		infoRow("Cordova CLI", toolchainValue(readPackageVersion(cordovaPackageJSON(tc.CordovaJS)), tc.CordovaJS, "не установлен — поставится при первой сборке")),
-		infoRow("JDK", toolchainValue(javaReleaseVersion(tc.JavaHome), tc.JavaHome, "не найден — нужен JDK 17+")),
-		infoRow("Gradle", toolchainValue("", tc.GradleUserHome, "по умолчанию, %USERPROFILE%\\.gradle")),
-		infoRow("Папка готовых APK", outputDir()),
+		sectionTitle(t("Инструменты")),
+		infoRow("Node.js", toolchainValue(commandVersion(tc.NodeExe, "--version"), tc.NodeExe, t("не найден — нужен Node.js 20+"))),
+		infoRow("npm", toolchainValue(readPackageVersion(npmPackageJSON(tc.NpmJS)), tc.NpmJS, t("не найден рядом с Node.js"))),
+		infoRow("Cordova CLI", toolchainValue(readPackageVersion(cordovaPackageJSON(tc.CordovaJS)), tc.CordovaJS, t("не установлен — поставится при первой сборке"))),
+		infoRow("JDK", toolchainValue(javaReleaseVersion(tc.JavaHome), tc.JavaHome, t("не найден — нужен JDK 17+"))),
+		infoRow("Gradle", toolchainValue("", tc.GradleUserHome, t("по умолчанию, %USERPROFILE%\\.gradle"))),
+		infoRow(t("Папка готовых APK"), outputDir()),
 		widget.NewSeparator(),
 		sectionTitle("Android SDK"),
-		infoRow("SDK", pathOr(tc.SDKHome, "не найден — задайте ANDROID_HOME")),
-		infoRow("Платформы", joinOr(platforms, "не найдены")),
-		infoRow("Build-Tools", joinOr(buildTools, "не найдены")),
-		widget.NewHyperlink("Версии Build-Tools", parseURL(buildToolsDocsURL)),
+		infoRow("SDK", pathOr(tc.SDKHome, t("не найден — задайте ANDROID_HOME"))),
+		infoRow(t("Платформы"), joinOr(platforms, t("не найдены"))),
+		infoRow("Build-Tools", joinOr(buildTools, t("не найдены"))),
+		widget.NewHyperlink(t("Версии Build-Tools"), parseURL(buildToolsDocsURL)),
 	)
 
 	if missing := tc.missingItems(); len(missing) > 0 {
 		sections = append(sections,
 			widget.NewSeparator(),
-			statusRow(false, "Не хватает: "+strings.Join(missing, ", ")),
+			statusRow(false, t("Не хватает: ")+strings.Join(missing, ", ")),
 		)
 	}
 	return sections
+}
+
+// languageSelect — переключатель языка интерфейса для окна настроек.
+func (m *mainUI) languageSelect() *widget.Select {
+	sel := widget.NewSelect(languageTitles(), nil)
+	sel.SetSelected(languageTitle(currentLanguage()))
+	sel.OnChanged = func(title string) {
+		code := languageFromTitle(title)
+		if code == currentLanguage() {
+			return
+		}
+		fyne.Do(func() { m.switchLanguage(code) })
+	}
+	return sel
 }
 
 // ---------------------------------------------------------------- помощники окна

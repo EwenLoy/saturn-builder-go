@@ -5,6 +5,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 )
 
 func TestDropZonePromptAndArchive(t *testing.T) {
@@ -27,10 +28,26 @@ func TestDropZonePromptAndArchive(t *testing.T) {
 	if zone.title.Text != "my-app.zip" || zone.subtitle.Text != `C:\projects\my-app.zip` {
 		t.Fatalf("архив не показан: %q / %q", zone.title.Text, zone.subtitle.Text)
 	}
+	if zone.icon.Resource == nil || zone.icon.Resource.Name() == theme.UploadIcon().Name() {
+		t.Fatal("у загруженного архива должна быть зелёная галочка")
+	}
+	loadedName := zone.icon.Resource.Name()
+
+	zone.SetDragging(true)
+	if zone.icon.Resource.Name() != theme.UploadIcon().Name() {
+		t.Fatal("во время перетаскивания показывается стрелка загрузки")
+	}
+	zone.SetDragging(false)
+	if zone.icon.Resource.Name() != loadedName {
+		t.Fatal("после перетаскивания галочка потерялась")
+	}
 
 	zone.ClearArchive()
 	if zone.title.Text == "my-app.zip" {
 		t.Fatal("приглашение не вернулось")
+	}
+	if zone.icon.Resource.Name() != theme.UploadIcon().Name() {
+		t.Fatal("после сброса архива вернулась не стрелка загрузки")
 	}
 }
 

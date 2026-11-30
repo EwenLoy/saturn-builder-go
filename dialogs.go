@@ -18,10 +18,11 @@ type fileFilter struct {
 
 // fileDialogOptions — параметры выбора или сохранения файла.
 type fileDialogOptions struct {
-	Title    string
-	Filters  []fileFilter
-	FileName string // предлагаемое имя, важно для сохранения
-	Save     bool
+	Title     string
+	Filters   []fileFilter
+	FileName  string // предлагаемое имя, важно для сохранения
+	Save      bool
+	Directory bool // выбрать каталог, а не файл
 }
 
 // browseFile показывает системный диалог выбора файла. Диалог открывается в
@@ -41,6 +42,11 @@ func (m *mainUI) browseFile(opts fileDialogOptions, onPick func(string)) {
 	}()
 }
 
+// browseDirectory открывает выбор каталога.
+func (m *mainUI) browseDirectory(title string, onPick func(string)) {
+	m.browseFile(fileDialogOptions{Title: title, Directory: true}, onPick)
+}
+
 // nativeFileDialog открывает диалог операционной системы. handled = false
 // означает, что нативного диалога нет и нужен запасной вариант.
 func nativeFileDialog(opts fileDialogOptions) (string, bool) {
@@ -54,14 +60,20 @@ func nativeFileDialog(opts fileDialogOptions) (string, bool) {
 	if filters := zenityFilters(opts.Filters); len(filters) > 0 {
 		options = append(options, zenity.FileFilters(filters))
 	}
+	if opts.Directory {
+		options = append(options, zenity.Directory())
+	}
 
 	var (
 		path string
 		err  error
 	)
-	if opts.Save {
+	switch {
+	case opts.Directory:
+		path, err = zenity.SelectFile(options...)
+	case opts.Save:
 		path, err = zenity.SelectFileSave(append(options, zenity.ConfirmOverwrite())...)
-	} else {
+	default:
 		path, err = zenity.SelectFile(options...)
 	}
 	switch {
@@ -92,6 +104,23 @@ func zenityFilters(filters []fileFilter) zenity.FileFilters {
 
 // showFyneFileDialog — запасной диалог на случай, когда системный недоступен.
 func (m *mainUI) showFyneFileDialog(opts fileDialogOptions, onPick func(string)) {
+	if opts.Directory {
+		d := dialog.NewFolderOpen(func(uri fyne.ListableURI, err error) {
+			if err != nil {
+				m.showError(err)
+				return
+			}
+			if uri == nil {
+				return
+			}
+			if path := toPath(uri); path != "" {
+				onPick(path)
+			}
+		}, m.win)
+		d.Resize(fyne.NewSize(920, 620))
+		d.Show()
+		return
+	}
 	if opts.Save {
 		d := dialog.NewFileSave(func(wc fyne.URIWriteCloser, err error) {
 			if err != nil {

@@ -1,4 +1,4 @@
-module github.com/ewenloy/saturn-builder
+module github.com/EwenLoy/saturn-builder-go
 
 go 1.26.0
 

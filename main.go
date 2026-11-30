@@ -1850,7 +1850,29 @@ func depsRoot() string {
 	if override != "" {
 		return override
 	}
-	return filepath.Join(cacheDir(), "Saturn Builder", "dependencies")
+	root := filepath.Join(cacheDir(), appDirName(), "dependencies")
+	// Каталог прежних версий с пробелом в имени переносим, чтобы не качать
+	// заново: пробел до сих пор ломает java-обёртки сторонних инструментов.
+	// Перенос — переименование в пределах одного диска, файлы не копируются.
+	legacy := filepath.Join(cacheDir(), "Saturn Builder", "dependencies")
+	if runtime.GOOS != "windows" && !dirExists(root) && dirExists(legacy) {
+		if err := os.MkdirAll(filepath.Dir(root), 0o755); err == nil {
+			if err := os.Rename(legacy, root); err == nil {
+				return root
+			}
+		}
+		return legacy
+	}
+	return root
+}
+
+// appDirName — имя каталога приложения в системных путях. На Linux и macOS
+// пробел в пути ломает java-скрипты (sdkmanager, gradle), поэтому там дефис.
+func appDirName() string {
+	if runtime.GOOS == "windows" {
+		return "Saturn Builder"
+	}
+	return "saturn-builder"
 }
 
 // setDepsRoot задаёт каталог зависимостей, выбранный пользователем.
@@ -1882,9 +1904,9 @@ func localAppData() string {
 
 func dataDir() string {
 	if dir, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(dir, "Saturn Builder")
+		return filepath.Join(dir, appDirName())
 	}
-	return filepath.Join(os.TempDir(), "Saturn Builder")
+	return filepath.Join(os.TempDir(), appDirName())
 }
 
 func workDir() string {

@@ -224,10 +224,6 @@ func (in *depInstaller) installSDK(ctx context.Context, url string, start, span 
 }
 
 func (in *depInstaller) installSDKComponents(ctx context.Context, sdk string, start, span float64) error {
-	manager := sdkManagerPath(sdk)
-	if !fileExists(manager) {
-		return errors.New(t("sdkmanager не найден после распаковки"))
-	}
 	tc := detectToolchain()
 	tc.SDKHome = sdk
 	if tc.JavaHome == "" {
@@ -236,8 +232,11 @@ func (in *depInstaller) installSDKComponents(ctx context.Context, sdk string, st
 	env := tc.env()
 
 	in.progress(start, t("Принятие лицензий Android SDK…"))
-	if err := runCommandInput(ctx, sdk, env, manager,
-		[]string{"--sdk_root=" + sdk, "--licenses"}, strings.Repeat("y\n", 200), in.log); err != nil {
+	exe, argv := sdkManagerCommand(sdk, tc.JavaHome, []string{"--sdk_root=" + sdk, "--licenses"})
+	if !fileExists(exe) {
+		return errors.New(t("sdkmanager не найден после распаковки"))
+	}
+	if err := runCommandInput(ctx, sdk, env, exe, argv, strings.Repeat("y\n", 200), in.log); err != nil {
 		in.logLocalized("Предупреждение: sdkmanager --licenses: %v", err)
 	}
 
@@ -252,8 +251,8 @@ func (in *depInstaller) installSDKComponents(ctx context.Context, sdk string, st
 		}
 		in.progress(start+span*float64(index)/float64(len(components)), tf("Установка %s…", component))
 		in.logLocalized("Установка компонента Android SDK: %s", component)
-		args := []string{"--sdk_root=" + sdk, "--verbose", component}
-		if err := runCommandInput(ctx, sdk, env, manager, args, strings.Repeat("y\n", 200), in.log); err != nil {
+		exe, args := sdkManagerCommand(sdk, tc.JavaHome, []string{"--sdk_root=" + sdk, "--verbose", component})
+		if err := runCommandInput(ctx, sdk, env, exe, args, strings.Repeat("y\n", 200), in.log); err != nil {
 			return fmt.Errorf("sdkmanager %s: %w", component, err)
 		}
 	}
@@ -630,6 +629,88 @@ func sdkManagerPath(sdk string) string {
 		name = "sdkmanager.bat"
 	}
 	return filepath.Join(sdk, "cmdline-tools", "latest", "bin", name)
+}
+
+// sdkManagerToolDir — каталог распакованных cmdline-tools.
+func sdkManagerToolDir(sdk string) string {
+	return filepath.Join(sdk, "cmdline-tools", "latest")
+}
+
+// sdkManagerMainClass — точка входа CLI из lib/sdkmanager-classpath.jar.
+const sdkManagerMainClass = "com.android.sdklib.tool.sdkmanager.SdkManagerCli"
+
+// sdkManagerClassEntry — путь класса внутри jar-файла cmdline-tools.
+const sdkManagerClassEntry = "com/android/sdklib/tool/sdkmanager/SdkManagerCli.class"
+
+// sdkManagerCommand возвращает команду запуска sdkmanager. На Linux и macOS
+// sdkmanager — bash-обёртка, которая собирает опции в одну строку и подставляет
+// -Dcom.android.sdklib.toolsdir=<путь> без кавычек. Если в пути есть пробел
+// (например ~/.cache/Saturn Builder), java получает обрезанный путь, а хвост
+// пути — как имя главного класса: «Could not find or load main class
+// Builder.dependencies.android-sdk.cmdline-tools.latest». Поэтому java
+// запускается напрямую, а аргументы передаются массивом, без оболочки.
+// В новых cmdline-tools (23.0) sdkmanager — обёртка над бинарником android,
+// java-классов нет, и там запускается скрипт: он экранирует пути сам.
+func sdkManagerCommand(sdk, javaHome string, args []string) (string, []string) {
+	if runtime.GOOS != "windows" {
+		if java, classpath := sdkManagerJava(sdk, javaHome); java != "" {
+			command := []string{
+				"-Dcom.android.sdklib.toolsdir=" + sdkManagerToolDir(sdk),
+				"-classpath", classpath,
+				sdkManagerMainClass,
+			}
+			return java, append(command, args...)
+		}
+	}
+	return sdkManagerPath(sdk), args
+}
+
+// sdkManagerJava ищет java в JDK и jar с классами sdkmanager.
+func sdkManagerJava(sdk, javaHome string) (java, classpath string) {
+	if javaHome == "" {
+		return "", ""
+	}
+	java = filepath.Join(javaHome, "bin", "java")
+	if !fileExists(java) {
+		return "", ""
+	}
+	classpath = sdkManagerClasspath(sdk)
+	if classpath == "" {
+		return "", ""
+	}
+	return java, classpath
+}
+
+// sdkManagerClasspath возвращает classpath для прямого запуска CLI. В
+// cmdline-tools 9.x это lib/sdkmanager-classpath.jar; если имя другое, ищем
+// класс в любом jar из lib и отдаём весь каталог — java сама разворачивает
+// шаблон «lib/*».
+func sdkManagerClasspath(sdk string) string {
+	lib := filepath.Join(sdkManagerToolDir(sdk), "lib")
+	if jar := filepath.Join(lib, "sdkmanager-classpath.jar"); fileExists(jar) {
+		return jar
+	}
+	for _, jar := range glob(filepath.Join(lib, "*.jar")) {
+		if archiveHasEntry(jar, sdkManagerClassEntry) {
+			return filepath.Join(lib, "*")
+		}
+	}
+	return ""
+}
+
+// archiveHasEntry сообщает, есть ли файл с таким путём внутри zip-архива.
+func archiveHasEntry(archive, entry string) bool {
+	reader, err := zip.OpenReader(archive)
+	if err != nil {
+		return false
+	}
+	defer reader.Close()
+	for _, file := range reader.File {
+		if file.Name == entry {
+			return true
+		}
+	}
+	return false
 }
 
 func gradleHome() string {

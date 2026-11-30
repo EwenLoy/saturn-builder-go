@@ -14,7 +14,6 @@ import "C"
 
 import (
 	"os"
-	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -33,10 +32,7 @@ var (
 	procIsWindowVisible    = user32.NewProc("IsWindowVisible")
 )
 
-var (
-	dropUI   *mainUI
-	dropOnce sync.Once
-)
+var dropUI *mainUI
 
 // dropRegisterDelay выжидает первый кадр окна: если инициализировать OLE во
 // время первого рендера, окно остаётся пустым.

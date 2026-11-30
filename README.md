@@ -59,7 +59,7 @@ Node.js 20+, JDK 17+, Android SDK (platform 36, build-tools 36), Gradle, Cordova
 ./scripts/build.ps1          # Windows: bin\Saturn Builder.exe
 ```
 
-Linux / macOS:
+Linux:
 
 ```sh
 sudo apt install build-essential libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev  # Debian/Ubuntu

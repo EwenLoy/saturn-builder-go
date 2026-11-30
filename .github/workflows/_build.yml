@@ -19,8 +19,6 @@ jobs:
             artifact: saturn-builder-windows-amd64
           - os: ubuntu-latest
             artifact: saturn-builder-linux-amd64
-          - os: macos-latest
-            artifact: saturn-builder-darwin-arm64
     steps:
       - uses: actions/checkout@v7
 
@@ -74,14 +72,6 @@ jobs:
           cp bin/saturn dist/saturn-builder-linux-amd64
           tar -C dist -czf dist/saturn-builder-linux-amd64.tar.gz saturn-builder-linux-amd64
           rm dist/saturn-builder-linux-amd64
-
-      - name: Build (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          mkdir -p dist
-          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o dist/saturn-builder-darwin-arm64 .
-          tar -C dist -czf dist/saturn-builder-darwin-arm64.tar.gz saturn-builder-darwin-arm64
-          rm dist/saturn-builder-darwin-arm64
 
       - name: Check the binary was produced
         shell: bash

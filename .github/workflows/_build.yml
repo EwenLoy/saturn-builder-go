@@ -26,12 +26,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: go.sum
 
       - name: Linux GUI dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev
+          sudo apt-get install -y --no-install-recommends build-essential libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev
 
       - name: Windows MinGW toolchain
         if: runner.os == 'Windows'
@@ -39,6 +40,9 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          # Используем MSYS2, уже установленный в образе раннера: не тратим
+          # минуту на скачивание и распаковку установщика.
+          release: false
           update: false
           install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
 
@@ -53,12 +57,17 @@ jobs:
           "CC=$mingw\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
           "CXX=$mingw\g++.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
           "CGO_ENABLED=1" | Out-File -FilePath $env:GITHUB_ENV -Append
+          # -g0 убирает отладочную информацию из C-кода: cgo компилируется
+          # заметно быстрее, всё равно бинарник потом стрипается.
+          "CGO_CFLAGS=-O2 -g0" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          ./scripts/build.ps1 -SkipResources
+          # Кэш сборки Go живёт между запусками, компиляция обычно занимает
+          # считанные секунды; -p ограничивает параллелизм по числу ядер.
+          ./scripts/build.ps1 -SkipResources -Parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item "bin\Saturn Builder.exe" "dist\Saturn Builder.exe"

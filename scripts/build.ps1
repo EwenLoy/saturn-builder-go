@@ -9,7 +9,8 @@
 param(
     [string]$Output = "bin",
     [string]$ExeName = "Saturn Builder.exe",
-    [switch]$SkipResources
+    [switch]$SkipResources,
+    [int]$Parallel = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -85,8 +86,13 @@ if (-not $SkipResources -and $windres -and (Test-Path "app_windows.rc") -and (Te
 }
 
 $exePath = Join-Path $Output $ExeName
-Write-Host "go build -o $exePath"
-go build -trimpath -ldflags "-s -w -H=windowsgui" -o $exePath .
+$goArgs = @("build")
+if ($Parallel -gt 0) {
+    $goArgs += @("-p", "$Parallel")
+}
+$goArgs += @("-trimpath", "-ldflags", "-s -w -H=windowsgui", "-o", $exePath)
+Write-Host "go $($goArgs -join ' ')"
+& go @goArgs .
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }

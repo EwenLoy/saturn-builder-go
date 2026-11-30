@@ -2,7 +2,8 @@
 # Builds Saturn Builder on Linux and macOS.
 #
 # Fyne requires CGO. Install a C toolchain first:
-#   Debian/Ubuntu: sudo apt install build-essential libgl1-mesa-dev xorg-dev
+#   Debian/Ubuntu: sudo apt install build-essential libgl1-mesa-dev xorg-dev \
+#                  libwayland-dev libxkbcommon-dev
 #   macOS:         xcode-select --install
 set -eu
 

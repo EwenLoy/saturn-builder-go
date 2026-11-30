@@ -147,7 +147,15 @@ $env:CGO_ENABLED = "1"
 go build -trimpath -ldflags "-s -w -H=windowsgui" -o "bin\Saturn Builder.exe" .
 ```
 
-Linux/macOS: `RELEASE=1 ./scripts/build.sh`.
+Linux/macOS:
+
+```sh
+# Debian/Ubuntu
+sudo apt install build-essential libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev
+./scripts/build.sh
+```
+
+На macOS достаточно `xcode-select --install` и того же скрипта.
 
 ## Тесты
 

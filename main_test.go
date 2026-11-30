@@ -276,7 +276,8 @@ func TestClearLogDropsPreviousArchive(t *testing.T) {
 
 func TestLogLoadedArchiveWritesResult(t *testing.T) {
 	m := &mainUI{}
-	m.logLoadedArchive(`C:\apps\demo.zip`, appMeta{
+	archive := filepath.Join("apps", "demo.zip")
+	m.logLoadedArchive(archive, appMeta{
 		ID:      "com.example.demo",
 		Name:    "Demo",
 		Version: "1.2.0",
@@ -284,7 +285,7 @@ func TestLogLoadedArchiveWritesResult(t *testing.T) {
 	})
 	text := m.logText()
 	for _, want := range []string{
-		"Файл загружен: demo.zip",
+		"Файл загружен: " + filepath.Base(archive),
 		"HTML5",
 		"Demo · com.example.demo · версия 1.2.0 (7)",
 	} {

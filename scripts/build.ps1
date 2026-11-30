@@ -4,10 +4,12 @@
 # MinGW-w64 gcc. Скрипт ищет clang, при отсутствии — gcc.
 #
 # Иконка и свойства файла берутся из rsrc_windows_amd64.syso. Если найден
-# llvm-windres, ресурс пересобирается из app_windows.rc перед сборкой.
+# llvm-windres, ресурс пересобирается из app_windows.rc перед сборкой;
+# -SkipResources оставляет готовый .syso (например, в CI с MinGW).
 param(
     [string]$Output = "bin",
-    [string]$ExeName = "Saturn Builder.exe"
+    [string]$ExeName = "Saturn Builder.exe",
+    [switch]$SkipResources
 )
 
 $ErrorActionPreference = "Stop"
@@ -61,22 +63,23 @@ if (-not $env:CC) {
 
 New-Item -ItemType Directory -Force -Path $Output | Out-Null
 
-# Ресурс с иконкой и описанием файла. Обновляем его, если есть windres:
-# сначала llvm-windres из LLVM-MinGW, затем GNU windres из MinGW/MSYS2.
+# Ресурс с иконкой и описанием файла пересобирается через llvm-windres.
+# Если его нет или задан -SkipResources, используется готовый .syso из репозитория.
 $windres = Get-Command llvm-windres -ErrorAction SilentlyContinue
-if (-not $windres) {
+if (-not $windres -and -not $SkipResources) {
     $clangPath = Find-Clang
     if ($clangPath) {
         $candidate = Join-Path (Split-Path $clangPath) "llvm-windres.exe"
         if (Test-Path $candidate) { $windres = Get-Item $candidate }
     }
-    if (-not $windres) { $windres = Get-Command windres -ErrorAction SilentlyContinue }
 }
-if ($windres -and (Test-Path "app_windows.rc") -and (Test-Path "assets\logo.ico")) {
-    & $windres --input-format=rc --output-format=coff --target=pe-x86-64 -i app_windows.rc -o rsrc_windows_amd64.syso
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "warning: не удалось пересобрать ресурс окна, используется готовый rsrc_windows_amd64.syso"
+if (-not $SkipResources -and $windres -and (Test-Path "app_windows.rc") -and (Test-Path "assets\logo.ico")) {
+    & $windres --input-format=rc --output-format=coff --target=pe-x86-64 -i app_windows.rc -o rsrc_windows_amd64.syso.tmp
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path "rsrc_windows_amd64.syso.tmp")) {
+        Remove-Item -Force -ErrorAction SilentlyContinue "rsrc_windows_amd64.syso.tmp"
+        Write-Host "warning: ресурс не пересобран, используется готовый rsrc_windows_amd64.syso"
     } else {
+        Move-Item -Force "rsrc_windows_amd64.syso.tmp" "rsrc_windows_amd64.syso"
         Write-Host "resources: app_windows.rc → rsrc_windows_amd64.syso"
     }
 }

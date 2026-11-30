@@ -1,0 +1,16 @@
+/bin/
+/dist/
+/.saturn-test/
+/.gocache/
+/.gotmp/
+/.tmp/
+/*.py
+*.exe
+*.dll
+*.so
+*.dylib
+*.keystore
+*.jks
+*.apk
+*.aab
+.DS_Store

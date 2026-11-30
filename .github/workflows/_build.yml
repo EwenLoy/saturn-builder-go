@@ -37,6 +37,7 @@ jobs:
 
       - name: Windows MinGW toolchain
         if: runner.os == 'Windows'
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -46,16 +47,18 @@ jobs:
       - name: Windows environment
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
         run: |
-          "C:\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          $mingw = Join-Path $env:MSYS2_LOCATION "ucrt64\bin"
+          $mingw | Out-File -FilePath $env:GITHUB_PATH -Append
+          "CC=$mingw\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CXX=$mingw\g++.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
           "CGO_ENABLED=1" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          CC: C:\msys64\ucrt64\bin\gcc.exe
-          CXX: C:\msys64\ucrt64\bin\g++.exe
         run: |
           ./scripts/build.ps1 -SkipResources
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

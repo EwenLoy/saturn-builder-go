@@ -1,6 +1,8 @@
 package main
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -8,30 +10,43 @@ import (
 	"fyne.io/fyne/v2"
 )
 
-// Локализация интерфейса: русский — исходный язык, английский подставляется
-// из словаря enDict. Ключи словаря — ровно те русские строки, что стоят в
-// коде, поэтому перевод можно дописывать постепенно, без правки логики.
+// Локализация: все английские переводы лежат в lang/en.json и вшиты в бинарник.
+// Ключи — ровно те русские строки, что стоят в коде, значение — перевод.
 const (
 	languagePrefKey = "language"
 	languageRU      = "ru"
 	languageEN      = "en"
+
+	langConfig = "lang/en.json"
 )
+
+// langJSON — содержимое конфигурации переводов, вшитое в исполняемый файл.
+//
+//go:embed lang/en.json
+var langJSON []byte
 
 // uiLanguage хранит текущий язык; читается из фоновых горутин сборки.
 var uiLanguage atomic.Value
 
-// enDict заполняется через addEN из i18n_*.go в init().
+// enDict — разобранная конфигурация переводов.
 var enDict = map[string]string{}
 
 func init() {
 	uiLanguage.Store(languageRU)
+	dict, err := parseTranslations(langJSON)
+	if err != nil {
+		panic("переводы: " + err.Error())
+	}
+	enDict = dict
 }
 
-// addEN добавляет переводы; вызывается из init() файлов i18n_*.go.
-func addEN(dict map[string]string) {
-	for ru, en := range dict {
-		enDict[ru] = en
+// parseTranslations разбирает JSON-конфигурацию переводов.
+func parseTranslations(data []byte) (map[string]string, error) {
+	var dict map[string]string
+	if err := json.Unmarshal(data, &dict); err != nil {
+		return nil, fmt.Errorf("%s: %w", langConfig, err)
 	}
+	return dict, nil
 }
 
 // currentLanguage возвращает код текущего языка интерфейса.

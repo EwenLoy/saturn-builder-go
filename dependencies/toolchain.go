@@ -253,7 +253,9 @@ func (tc *Toolchain) GradleDistributionURL() string {
 	}
 	archive := filepath.Join(DepsRoot(), "downloads", "gradle-"+version+"-bin.zip")
 	if !rt.FileExists(archive) {
-		return ""
+		if err := ensureGradleArchive(tc.GradleHome, archive, version); err != nil {
+			return ""
+		}
 	}
 	return fileURL(archive)
 }

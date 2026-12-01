@@ -60,9 +60,16 @@ func checkAndroidSDK(projectRoot string, tc Toolchain) error {
 }
 
 func cordovaAndroidVersion(projectRoot string) string {
-	data, err := os.ReadFile(filepath.Join(projectRoot, "platforms", "android", "cordova", "version"))
+	// cordova/version — это node-скрипт с лицензией, а не файл с номером.
+	data, err := os.ReadFile(filepath.Join(projectRoot, "node_modules", "cordova-android", "package.json"))
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(data))
+	var pkg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(pkg.Version)
 }

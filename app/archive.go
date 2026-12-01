@@ -101,6 +101,7 @@ func (m *mainUI) loadArchive(path string) {
 			m.end()
 			m.setBusy(false)
 			m.updateToolchainLabel()
+			m.warnAndroidTarget(meta)
 		})
 	}()
 }

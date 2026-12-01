@@ -13,6 +13,37 @@ import (
 	rt "github.com/EwenLoy/saturn-builder-go/runtime"
 )
 
+// warnAndroidTarget предупреждает сразу после загрузки архива, если проект
+// нацелен на платформу, которой нет в SDK. Точные Build-Tools станут известны
+// только после platform add — их проверит promptAndroidComponents.
+func (m *mainUI) warnAndroidTarget(meta rt.Meta) {
+	if !meta.Cordova || meta.TargetSDK <= 0 {
+		return
+	}
+	tc := dependencies.Detect()
+	if tc.SDKHome == "" {
+		return
+	}
+	platforms := dependencies.AndroidPlatforms(tc.SDKHome)
+	if dependencies.ContainsVersion(platforms, meta.TargetSDK) {
+		return
+	}
+	installed := strings.Join(platforms, ", ")
+	if installed == "" {
+		installed = t("нет")
+	}
+	m.logLocalized("Внимание: проект нацелен на Android %d, но платформа не установлена", meta.TargetSDK)
+
+	content := container.NewVBox(
+		paragraph(tf("Проект нацелен на Android %d, но эта платформа не установлена.", meta.TargetSDK)),
+		paragraph(tf("Установлено сейчас: platforms %s.", installed)),
+		paragraph(t("При сборке приложение предложит установить недостающие компоненты Android SDK.")),
+	)
+	d := dialog.NewCustom(tf("Проект требует Android %d", meta.TargetSDK), t("Понятно"), content, m.win)
+	d.Resize(fyne.NewSize(620, 260))
+	d.Show()
+}
+
 // promptAndroidComponents объясняет, чего не хватает проекту, и предлагает
 // установить это через sdkmanager. Никаких правок конфига проекта.
 func (m *mainUI) promptAndroidComponents(missing *rt.MissingAndroidComponentsError) {

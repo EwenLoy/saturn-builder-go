@@ -209,10 +209,14 @@ func moveContents(src, dst string) error {
 }
 
 type widgetXML struct {
-	ID      string `xml:"id,attr"`
-	Version string `xml:"version,attr"`
-	Code    string `xml:"android-versionCode,attr"`
-	Name    string `xml:"name"`
+	ID          string `xml:"id,attr"`
+	Version     string `xml:"version,attr"`
+	Code        string `xml:"android-versionCode,attr"`
+	Name        string `xml:"name"`
+	Preferences []struct {
+		Name  string `xml:"name,attr"`
+		Value string `xml:"value,attr"`
+	} `xml:"preference"`
 }
 
 func readCordovaMeta(path string) (Meta, error) {
@@ -237,6 +241,19 @@ func readCordovaMeta(path string) (Meta, error) {
 	}
 	if meta.Version == "" {
 		meta.Version = "1.0.0"
+	}
+	for _, preference := range widget.Preferences {
+		value := strings.TrimSpace(preference.Value)
+		switch preference.Name {
+		case "android-targetSdkVersion":
+			if number, err := strconv.Atoi(value); err == nil {
+				meta.TargetSDK = number
+			}
+		case "android-minSdkVersion":
+			if number, err := strconv.Atoi(value); err == nil {
+				meta.MinSDK = number
+			}
+		}
 	}
 	meta.Code, _ = strconv.Atoi(strings.TrimSpace(widget.Code))
 	if meta.Code <= 0 {

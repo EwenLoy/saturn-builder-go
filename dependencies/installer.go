@@ -26,7 +26,9 @@ const (
 	installJDKVersion    = "17.0.13%2B11"
 	installJDKFileStem   = "17.0.13_11"
 	installSDKToolsBuild = "9477386"
-	installGradleVersion = "8.13"
+	// Версия должна совпадать с GRADLE_VERSION в cordova-android: иначе
+	// `gradle wrapper` и `gradlew` поднимают два разных daemon.
+	installGradleVersion = "8.14.2"
 )
 
 // installPlan возвращает ссылки на архивы для текущей системы.

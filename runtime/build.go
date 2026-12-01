@@ -13,6 +13,7 @@ type Toolchain interface {
 	Require() error
 	NodePath() string
 	CordovaPath() string
+	GradlePath() string
 	Env() []string
 	InstallCordova(ctx context.Context, log func(string, ...any)) error
 }
@@ -63,6 +64,14 @@ func Build(ctx context.Context, req BuildRequest, tc Toolchain, log func(string)
 	if status != nil {
 		status(tf("Сборка (%s)…", t(req.Type.Title)))
 	}
+	// Первый вызов Gradle (wrapper) идёт из tools/ без своего gradle.properties,
+	// поэтому копируем туда свойства daemon: иначе Cordova поднимает два daemon.
+	if err := syncGradleJVMArgs(req.ProjectRoot); err != nil && log != nil {
+		log(tf("Не удалось выровнять параметры Gradle daemon: %v", err))
+	}
+	// После сборки фоновая JVM не нужна: приложение должно завершаться чисто.
+	defer stopGradleDaemons(req.ProjectRoot, tc.GradlePath(), env, log)
+
 	args := []string{tc.CordovaPath(), "build", "android", "--no-telemetry"}
 	if req.Type.Release {
 		args = append(args, "--release")

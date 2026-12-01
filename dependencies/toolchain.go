@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 
 	rt "github.com/EwenLoy/saturn-builder-go/runtime"
@@ -223,6 +224,23 @@ func (tc *Toolchain) NodePath() string { return tc.NodeExe }
 
 // CordovaPath — путь к cordova для runtime.Build.
 func (tc *Toolchain) CordovaPath() string { return tc.CordovaJS }
+
+// GradlePath — путь к gradle для остановки daemon после сборки.
+func (tc *Toolchain) GradlePath() string {
+	if tc.GradleHome != "" {
+		exe := filepath.Join(tc.GradleHome, "bin", "gradle")
+		if goruntime.GOOS == "windows" {
+			exe += ".bat"
+		}
+		if rt.FileExists(exe) {
+			return exe
+		}
+	}
+	if path, err := exec.LookPath("gradle"); err == nil {
+		return path
+	}
+	return ""
+}
 
 func javaHomeFromEnv() string {
 	home := strings.TrimSpace(os.Getenv("JAVA_HOME"))

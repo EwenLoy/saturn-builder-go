@@ -70,17 +70,16 @@ jobs:
           ./scripts/build.ps1 -SkipResources -Parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item "bin\Saturn Builder.exe" "dist\Saturn Builder.exe"
-          Compress-Archive -Path "dist\Saturn Builder.exe" -DestinationPath "dist\saturn-builder-windows-amd64.zip"
+          # Без архива: в релиз и артефакт уходит сразу готовый .exe.
+          Copy-Item "bin\Saturn Builder.exe" "dist\saturn-builder-windows-amd64.exe"
 
       - name: Build (Linux)
         if: runner.os == 'Linux'
         run: |
           CGO_ENABLED=1 ./scripts/build.sh
           mkdir -p dist
+          # Без архива: в релиз и артефакт уходит сразу готовый бинарник.
           cp bin/saturn dist/saturn-builder-linux-amd64
-          tar -C dist -czf dist/saturn-builder-linux-amd64.tar.gz saturn-builder-linux-amd64
-          rm dist/saturn-builder-linux-amd64
 
       - name: Package .deb (Linux)
         if: runner.os == 'Linux'
@@ -135,8 +134,8 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: |
-            dist/*.zip
-            dist/*.tar.gz
+            dist/*.exe
+            dist/saturn-builder-linux-amd64
             dist/*.deb
           if-no-files-found: error
           retention-days: 14

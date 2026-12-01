@@ -30,10 +30,11 @@ Saturn Builder собирает Android-приложение из обычног
 
 ## Как запустить
 
-1. Скачайте архив со [страницы релизов](https://github.com/EwenLoy/saturn-builder-go/releases):
-   `saturn-builder-windows-amd64.zip`, `saturn-builder-linux-amd64.tar.gz`
-   или готовый пакет `saturn-builder-linux-amd64.deb`.
-2. Распакуйте и запустите `Saturn Builder.exe` / `saturn`.
+1. Скачайте готовый файл со [страницы релизов](https://github.com/EwenLoy/saturn-builder-go/releases):
+   `saturn-builder-windows-amd64.exe`, `saturn-builder-linux-amd64`
+   или пакет `saturn-builder-linux-amd64.deb`. Архивов нет — распаковывать нечего.
+2. Запустите `saturn-builder-windows-amd64.exe` / `saturn-builder-linux-amd64`
+   (на Linux сначала `chmod +x`).
 3. Перетащите ZIP проекта в окно, выберите тип сборки и нажмите **Собрать**.
 
 На Debian/Ubuntu/Mint проще пакетом — зависимости поставятся сами:

@@ -265,7 +265,10 @@ func gradleVersion(home string) string {
 		return ""
 	}
 	version := filepath.Base(home)
-	if version == "gradle" {
+	// Установщик мог распаковать дистрибутив как есть, с каталогом
+	// gradle-8.14.2. Для wrapper имя архива всегда gradle-<версия>-bin.zip.
+	version = strings.TrimPrefix(version, "gradle-")
+	if version == "gradle" || version == "" {
 		return ""
 	}
 	return version

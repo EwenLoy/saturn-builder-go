@@ -34,7 +34,10 @@ func ensureGradleArchive(home, archive, version string) error {
 			return err
 		}
 		if rel == "." {
-			return nil
+			// Корневой каталог обязателен: wrapper создаёт его при распаковке,
+			// иначе первые файлы в корне падают с FileNotFoundException.
+			_, err := writer.Create(root + "/")
+			return err
 		}
 		name := filepath.ToSlash(filepath.Join(root, rel))
 		if entry.IsDir() {

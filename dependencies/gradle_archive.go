@@ -5,13 +5,31 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+// gradleArchiveUsable проверяет, что в архиве есть корневой каталог gradle-<версия>:
+// без него Gradle wrapper падает на первых файлах при распаковке.
+func gradleArchiveUsable(archive, version string) bool {
+	reader, err := zip.OpenReader(archive)
+	if err != nil {
+		return false
+	}
+	defer reader.Close()
+	root := "gradle-" + version + "/"
+	for _, entry := range reader.File {
+		if entry.Name == root || strings.HasPrefix(entry.Name, root) {
+			return true
+		}
+	}
+	return false
+}
 
 // ensureGradleArchive пакует уже распакованный Gradle в zip, если установщик
 // его не сохранил. Cordova передаёт этот архив wrapper'у как локальный
 // дистрибутив: так сборка не зависит от повторной загрузки с services.gradle.org.
 func ensureGradleArchive(home, archive, version string) error {
-	if info, err := os.Stat(archive); err == nil && info.Size() > 0 {
+	if gradleArchiveUsable(archive, version) {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(archive), 0o755); err != nil {

@@ -99,7 +99,7 @@ jobs:
                    "$pkg/usr/share/icons/hicolor/256x256/apps"
 
           install -m755 bin/saturn "$pkg/usr/bin/saturn-builder"
-          install -m644 assets/logo.png "$pkg/usr/share/icons/hicolor/256x256/apps/saturn-builder.png"
+          install -m644 app/assets/logo.png "$pkg/usr/share/icons/hicolor/256x256/apps/saturn-builder.png"
 
           cat > "$pkg/usr/share/applications/saturn-builder.desktop" <<'EOF'
           [Desktop Entry]

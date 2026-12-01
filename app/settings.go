@@ -9,9 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"sort"
-	"strconv"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -22,12 +20,14 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	deps "github.com/EwenLoy/saturn-builder-go/dependencies"
+	rt "github.com/EwenLoy/saturn-builder-go/runtime"
 )
 
 // Актуальные требования Google Play для новых приложений и обновлений.
 // С 31 августа 2026 года нужен targetSdk 36 (Android 16).
 const (
-	googlePlayAPI      = 36
 	googlePlayAPIName  = "Android 16"
 	googlePlayAPISince = "31 августа 2026"
 	googlePlayDocsURL  = "https://developer.android.com/google/play/requirements/target-sdk"
@@ -40,7 +40,7 @@ func (m *mainUI) showSettings() {
 	body := container.NewVBox()
 
 	rebuild := func() {
-		m.tc = detectToolchain()
+		m.tc = deps.Detect()
 		m.updateToolchainLabel()
 		body.Objects = m.settingsSections()
 		body.Refresh()
@@ -50,11 +50,11 @@ func (m *mainUI) showSettings() {
 	refresh := widget.NewButtonWithIcon(t("Проверить снова"), theme.ViewRefreshIcon(), rebuild)
 	refresh.Importance = widget.HighImportance
 	openSDK := widget.NewButtonWithIcon(t("Папка SDK"), theme.FolderIcon(), func() {
-		if !dirExists(m.tc.SDKHome) {
+		if !rt.DirExists(m.tc.SDKHome) {
 			m.showError(errors.New(t("Android SDK не найден. Установите его или задайте ANDROID_HOME.")))
 			return
 		}
-		_ = openPath(m.tc.SDKHome)
+		_ = rt.OpenPath(m.tc.SDKHome)
 	})
 	openSDK.Importance = widget.LowImportance
 	chooseDeps := widget.NewButtonWithIcon(t("Папка зависимостей"), theme.FolderIcon(), func() {
@@ -86,28 +86,28 @@ func (m *mainUI) showSettings() {
 // settingsSections собирает содержимое окна настроек.
 func (m *mainUI) settingsSections() []fyne.CanvasObject {
 	tc := m.tc
-	platforms := androidPlatforms(tc.SDKHome)
-	buildTools := androidBuildTools(tc.SDKHome)
+	platforms := deps.AndroidPlatforms(tc.SDKHome)
+	buildTools := deps.AndroidBuildTools(tc.SDKHome)
 
 	sections := []fyne.CanvasObject{
 		sectionTitle(t("Интерфейс")),
 		field(t("Язык интерфейса"), container.NewGridWrap(fyne.NewSize(220, 40), m.languageSelect())),
 		widget.NewSeparator(),
 		sectionTitle(t("Требования Google Play")),
-		paragraph(tf("targetSdk не ниже %d (%s) — для новых приложений и обновлений с %s.", googlePlayAPI, googlePlayAPIName, t(googlePlayAPISince))),
+		paragraph(tf("targetSdk не ниже %d (%s) — для новых приложений и обновлений с %s.", rt.GooglePlayAPI, googlePlayAPIName, t(googlePlayAPISince))),
 		paragraph(t("Публикуются только Android App Bundle (.aab); библиотеки должны поддерживать 64 бита (arm64-v8a).")),
 	}
 
-	if containsVersion(platforms, googlePlayAPI) {
-		sections = append(sections, statusRow(true, tf("Платформа android-%d установлена.", googlePlayAPI)))
+	if deps.ContainsVersion(platforms, rt.GooglePlayAPI) {
+		sections = append(sections, statusRow(true, tf("Платформа android-%d установлена.", rt.GooglePlayAPI)))
 	} else {
-		sections = append(sections, statusRow(false, tf("Платформа android-%d не установлена — собрать приложение под %s не получится.", googlePlayAPI, googlePlayAPIName)))
+		sections = append(sections, statusRow(false, tf("Платформа android-%d не установлена — собрать приложение под %s не получится.", rt.GooglePlayAPI, googlePlayAPIName)))
 		sections = append(sections, paragraph(t("Установка через sdkmanager:")), m.commandRow(sdkInstallCommand(tc), t("Копировать")))
 	}
 
 	sections = append(sections,
-		paragraph(tf("Чтобы сборка целилась в API %d, добавьте в config.xml:", googlePlayAPI)),
-		m.commandRow(fmt.Sprintf(`<preference name="android-targetSdkVersion" value="%d" />`, googlePlayAPI), t("Копировать")),
+		paragraph(tf("Чтобы сборка целилась в API %d, добавьте в config.xml:", rt.GooglePlayAPI)),
+		m.commandRow(fmt.Sprintf(`<preference name="android-targetSdkVersion" value="%d" />`, rt.GooglePlayAPI), t("Копировать")),
 		widget.NewHyperlink(t("Требования Google Play к targetSdk"), parseURL(googlePlayDocsURL)),
 		widget.NewSeparator(),
 		sectionTitle(t("Инструменты")),
@@ -116,7 +116,7 @@ func (m *mainUI) settingsSections() []fyne.CanvasObject {
 		infoRow("Cordova CLI", toolchainValue(readPackageVersion(cordovaPackageJSON(tc.CordovaJS)), tc.CordovaJS, t("не установлен — поставится при первой сборке"))),
 		infoRow("JDK", toolchainValue(javaReleaseVersion(tc.JavaHome), tc.JavaHome, t("не найден — нужен JDK 17+"))),
 		infoRow("Gradle", toolchainValue("", tc.GradleUserHome, t("по умолчанию, %USERPROFILE%\\.gradle"))),
-		infoRow(t("Папка готовых APK"), outputDir()),
+		infoRow(t("Папка готовых APK"), rt.OutputDir()),
 		widget.NewSeparator(),
 		sectionTitle("Android SDK"),
 		infoRow("SDK", pathOr(tc.SDKHome, t("не найден — задайте ANDROID_HOME"))),
@@ -125,7 +125,7 @@ func (m *mainUI) settingsSections() []fyne.CanvasObject {
 		widget.NewHyperlink(t("Версии Build-Tools"), parseURL(buildToolsDocsURL)),
 	)
 
-	if missing := tc.missingItems(); len(missing) > 0 {
+	if missing := tc.MissingItems(); len(missing) > 0 {
 		sections = append(sections,
 			widget.NewSeparator(),
 			statusRow(false, t("Не хватает: ")+strings.Join(missing, ", ")),
@@ -211,7 +211,7 @@ func commandVersion(exe string, args ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, args...)
-	cmd.SysProcAttr = hiddenWindow()
+	cmd.SysProcAttr = rt.HiddenWindow()
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -297,74 +297,17 @@ func joinOr(values []string, empty string) string {
 
 // ---------------------------------------------------------------- Android SDK
 
-// androidPlatforms перечисляет установленные платформы (35, 36, …) по убыванию.
-func androidPlatforms(sdk string) []string {
-	if sdk == "" {
-		return nil
-	}
-	var versions []string
-	for _, jar := range glob(filepath.Join(sdk, "platforms", "*", "android.jar")) {
-		name := strings.TrimPrefix(filepath.Base(filepath.Dir(jar)), "android-")
-		if _, err := strconv.Atoi(name); err == nil {
-			versions = append(versions, name)
-		}
-	}
-	sortVersionsDesc(versions)
-	return versions
-}
-
-// androidBuildTools перечисляет установленные Build-Tools по убыванию.
-func androidBuildTools(sdk string) []string {
-	if sdk == "" {
-		return nil
-	}
-	var versions []string
-	for _, binary := range glob(filepath.Join(sdk, "build-tools", "*", "aapt2*")) {
-		versions = append(versions, filepath.Base(filepath.Dir(binary)))
-	}
-	sortVersionsDesc(versions)
-	return versions
-}
-
-func sortVersionsDesc(versions []string) {
-	sort.Slice(versions, func(i, j int) bool {
-		return versionNumber(versions[i]) > versionNumber(versions[j])
-	})
-}
-
-// versionNumber превращает «36.0.0» в число, пригодное для сравнения.
-func versionNumber(value string) int {
-	total := 0
-	for _, part := range strings.Split(value, ".") {
-		number, err := strconv.Atoi(part)
-		if err != nil {
-			break
-		}
-		total = total*100 + number
-	}
-	return total
-}
-
-func containsVersion(versions []string, want int) bool {
-	for _, value := range versions {
-		if number, err := strconv.Atoi(value); err == nil && number == want {
-			return true
-		}
-	}
-	return false
-}
-
 // sdkInstallCommand — готовая команда установки платформы и Build-Tools.
-func sdkInstallCommand(tc *toolchain) string {
+func sdkInstallCommand(tc *deps.Toolchain) string {
 	exe := "sdkmanager"
 	if tc != nil && tc.SDKHome != "" {
 		exe = filepath.Join(tc.SDKHome, "cmdline-tools", "latest", "bin", "sdkmanager")
-		if runtime.GOOS == "windows" {
+		if goruntime.GOOS == "windows" {
 			exe += ".bat"
 		}
 	}
 	quote := func(value string) string { return `"` + value + `"` }
 	return quote(exe) + " " +
-		quote(fmt.Sprintf("platforms;android-%d", googlePlayAPI)) + " " +
-		quote(fmt.Sprintf("build-tools;%d.0.0", googlePlayAPI))
+		quote(fmt.Sprintf("platforms;android-%d", rt.GooglePlayAPI)) + " " +
+		quote(fmt.Sprintf("build-tools;%d.0.0", rt.GooglePlayAPI))
 }

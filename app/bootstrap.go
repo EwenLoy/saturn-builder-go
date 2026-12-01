@@ -15,6 +15,9 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	deps "github.com/EwenLoy/saturn-builder-go/dependencies"
+	rt "github.com/EwenLoy/saturn-builder-go/runtime"
 )
 
 // showWelcomeOnce показывает окно настройки только один раз за запуск.
@@ -35,7 +38,7 @@ func (m *mainUI) showWelcome() {
 	if closed || m.win == nil || m.installing || m.welcomeDialog != nil {
 		return
 	}
-	missing := m.tc.missingItems()
+	missing := m.tc.MissingItems()
 	if len(missing) == 0 {
 		m.updateToolchainLabel()
 		return
@@ -116,17 +119,17 @@ func (m *mainUI) chooseDepsFolder(onDone func(bool)) {
 // applyDepsFolder проверяет каталог и запоминает его, если инструменты нашлись.
 func (m *mainUI) applyDepsFolder(dir string) bool {
 	dir = strings.TrimSpace(dir)
-	if !dirExists(dir) {
+	if !rt.DirExists(dir) {
 		m.showError(fmt.Errorf("%s", tf("папка не найдена: %s", dir)))
 		return false
 	}
-	previous := currentDepsOverride()
-	setDepsRoot(dir)
-	tc := detectToolchain()
-	missing := tc.missingItems()
+	previous := deps.CurrentDepsOverride()
+	deps.SetDepsRoot(dir)
+	tc := deps.Detect()
+	missing := tc.MissingItems()
 	if len(missing) > 0 {
-		setDepsRoot(previous)
-		m.tc = detectToolchain()
+		deps.SetDepsRoot(previous)
+		m.tc = deps.Detect()
 		m.updateToolchainLabel()
 		m.showError(fmt.Errorf("%s", tf("в папке %s не найдены: %s\n\nПодойдёт папка с каталогами toolchains/node, toolchains/jdk, toolchains/gradle и android-sdk — или node, jdk, gradle в стиле прежней версии.", dir, strings.Join(missing, ", "))))
 		return false
@@ -151,9 +154,9 @@ func (m *mainUI) startInstall() {
 	ctx, cancel := context.WithTimeout(context.Background(), installTimeout)
 	d := newInstallDialog(m, cancel)
 	d.show()
-	installer := newDepInstaller(depsRoot(), d.appendLog, d.setProgress)
+	installer := deps.NewInstaller(deps.DepsRoot(), d.appendLog, d.setProgress)
 	go func() {
-		err := installer.run(ctx)
+		err := installer.Run(ctx)
 		fyne.Do(func() { d.finish(err) })
 	}()
 }
@@ -301,16 +304,16 @@ func (d *installDialog) finish(err error) {
 	}
 
 	ui := d.ui
-	ui.tc = detectToolchain()
+	ui.tc = deps.Detect()
 	ui.updateToolchainLabel()
 
 	switch {
 	case err == nil:
-		missing := ui.tc.missingItems()
+		missing := ui.tc.MissingItems()
 		if len(missing) == 0 {
 			d.bar.SetValue(1)
 			d.status.SetText(t("Готово: все инструменты на месте"))
-			ui.logf("%s", tf("Зависимости установлены: %s", depsRoot()))
+			ui.logf("%s", tf("Зависимости установлены: %s", deps.DepsRoot()))
 		} else {
 			d.status.SetText(tf("Установка завершена, но не хватает: %s", strings.Join(missing, ", ")))
 			ui.logf("%s", tf("После установки не хватает: %s", strings.Join(missing, ", ")))

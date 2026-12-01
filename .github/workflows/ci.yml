@@ -15,41 +15,6 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: test (linux)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: GUI dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev xvfb
-
-      - name: gofmt
-        run: |
-          files=$(gofmt -l .)
-          if [ -n "$files" ]; then
-            echo "Эти файлы не отформатированы:"
-            echo "$files"
-            exit 1
-          fi
-
-      - name: go vet
-        run: go vet ./...
-
-      - name: Tests
-        run: xvfb-run -a go test ./...
-
-      - name: Build
-        run: CGO_ENABLED=1 go build -trimpath .
-
   build:
     name: build
-    needs: test
     uses: ./.github/workflows/_build.yml

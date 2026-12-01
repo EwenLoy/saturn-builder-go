@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package runtime
 
 import (
 	"os"
@@ -9,8 +9,8 @@ import (
 	"syscall"
 )
 
-// hiddenWindow скрывает консольные окна дочерних процессов.
-func hiddenWindow() *syscall.SysProcAttr {
+// HiddenWindow скрывает консольные окна дочерних процессов.
+func HiddenWindow() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{HideWindow: true}
 }
 
@@ -20,7 +20,7 @@ func killTree(process *os.Process) {
 		return
 	}
 	cmd := exec.Command("taskkill", "/PID", strconv.Itoa(process.Pid), "/T", "/F")
-	cmd.SysProcAttr = hiddenWindow()
+	cmd.SysProcAttr = HiddenWindow()
 	_ = cmd.Run()
 	_ = process.Kill()
 }

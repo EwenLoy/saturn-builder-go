@@ -74,14 +74,21 @@ if (-not $windres -and -not $SkipResources) {
         if (Test-Path $candidate) { $windres = Get-Item $candidate }
     }
 }
-if (-not $SkipResources -and $windres -and (Test-Path "app_windows.rc") -and (Test-Path "assets\logo.ico")) {
-    & $windres --input-format=rc --output-format=coff --target=pe-x86-64 -i app_windows.rc -o rsrc_windows_amd64.syso.tmp
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path "rsrc_windows_amd64.syso.tmp")) {
-        Remove-Item -Force -ErrorAction SilentlyContinue "rsrc_windows_amd64.syso.tmp"
-        Write-Host "warning: ресурс не пересобран, используется готовый rsrc_windows_amd64.syso"
-    } else {
-        Move-Item -Force "rsrc_windows_amd64.syso.tmp" "rsrc_windows_amd64.syso"
-        Write-Host "resources: app_windows.rc → rsrc_windows_amd64.syso"
+if (-not $SkipResources -and $windres -and (Test-Path "app\app_windows.rc") -and (Test-Path "app\assets\logo.ico")) {
+    # windres ищет assets\logo.ico относительно рабочего каталога, а он должен
+    # совпадать с каталогом .rc: поэтому заходим в app/.
+    Push-Location app
+    try {
+        & $windres --input-format=rc --output-format=coff --target=pe-x86-64 -i app_windows.rc -o rsrc_windows_amd64.syso.tmp
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path "rsrc_windows_amd64.syso.tmp")) {
+            Remove-Item -Force -ErrorAction SilentlyContinue "rsrc_windows_amd64.syso.tmp"
+            Write-Host "warning: ресурс не пересобран, используется готовый rsrc_windows_amd64.syso"
+        } else {
+            Move-Item -Force "rsrc_windows_amd64.syso.tmp" "rsrc_windows_amd64.syso"
+            Write-Host "resources: app_windows.rc → rsrc_windows_amd64.syso"
+        }
+    } finally {
+        Pop-Location
     }
 }
 
@@ -92,7 +99,7 @@ if ($Parallel -gt 0) {
 }
 $goArgs += @("-trimpath", "-ldflags", "-s -w -H=windowsgui", "-o", $exePath)
 Write-Host "go $($goArgs -join ' ')"
-& go @goArgs .
+& go @goArgs ./app
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }

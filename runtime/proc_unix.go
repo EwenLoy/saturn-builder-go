@@ -1,14 +1,14 @@
 //go:build !windows
 
-package main
+package runtime
 
 import (
 	"os"
 	"syscall"
 )
 
-// hiddenWindow на Unix не требуется.
-func hiddenWindow() *syscall.SysProcAttr { return nil }
+// HiddenWindow на Unix не требуется.
+func HiddenWindow() *syscall.SysProcAttr { return nil }
 
 // killTree завершает процесс; дочерние процессы наследуют сигнал завершения.
 func killTree(process *os.Process) {

@@ -1,4 +1,4 @@
-package main
+package dependencies
 
 import (
 	"archive/tar"
@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"time"
+
+	rt "github.com/EwenLoy/saturn-builder-go/runtime"
 )
 
 // Версии инструментов для автоматической установки. Список повторяет
@@ -29,10 +31,10 @@ const (
 
 // installPlan возвращает ссылки на архивы для текущей системы.
 func installPlan() (nodeURL, jdkURL, sdkURL, gradleURL string) {
-	if runtime.GOARCH != "amd64" {
+	if goruntime.GOARCH != "amd64" {
 		return "", "", "", ""
 	}
-	switch runtime.GOOS {
+	switch goruntime.GOOS {
 	case "windows":
 		nodeURL = fmt.Sprintf("https://nodejs.org/dist/v%s/node-v%s-win-x64.zip", installNodeVersion, installNodeVersion)
 		jdkURL = fmt.Sprintf("https://github.com/adoptium/temurin17-binaries/releases/download/jdk-%s/OpenJDK17U-jdk_x64_windows_hotspot_%s.zip",
@@ -51,15 +53,15 @@ func installPlan() (nodeURL, jdkURL, sdkURL, gradleURL string) {
 }
 
 // depInstaller скачивает и раскладывает инструменты в каталог зависимостей.
-type depInstaller struct {
+type Installer struct {
 	root   string
 	log    func(string)
 	status func(percent float64, text string)
 	client *http.Client
 }
 
-func newDepInstaller(root string, log func(string), status func(float64, string)) *depInstaller {
-	return &depInstaller{
+func NewInstaller(root string, log func(string), status func(float64, string)) *Installer {
+	return &Installer{
 		root:   root,
 		log:    log,
 		status: status,
@@ -68,10 +70,10 @@ func newDepInstaller(root string, log func(string), status func(float64, string)
 }
 
 // run выполняет шаги по порядку. Уже установленные инструменты пропускаются.
-func (in *depInstaller) run(ctx context.Context) error {
+func (in *Installer) Run(ctx context.Context) error {
 	nodeURL, jdkURL, sdkURL, gradleURL := installPlan()
 	if nodeURL == "" {
-		return errors.New(tf("автоматическая установка не поддерживается для %s/%s", runtime.GOOS, runtime.GOARCH))
+		return errors.New(tf("автоматическая установка не поддерживается для %s/%s", goruntime.GOOS, goruntime.GOARCH))
 	}
 	steps := []struct {
 		name   string
@@ -110,8 +112,8 @@ func (in *depInstaller) run(ctx context.Context) error {
 	return nil
 }
 
-func (in *depInstaller) installNode(ctx context.Context, url string, start, span float64) error {
-	if tc := detectToolchain(); tc.NodeExe != "" {
+func (in *Installer) installNode(ctx context.Context, url string, start, span float64) error {
+	if tc := Detect(); tc.NodeExe != "" {
 		in.logLocalized("Node.js уже установлен: %s", tc.NodeExe)
 		in.progress(start+span*0.5, t("Node.js уже установлен"))
 		return nil
@@ -130,9 +132,9 @@ func (in *depInstaller) installNode(ctx context.Context, url string, start, span
 		return err
 	}
 	_ = os.Remove(archive)
-	if node := firstExisting(
-		firstFile(filepath.Join(target, "*", "node.exe")),
-		firstFile(filepath.Join(target, "*", "bin", "node")),
+	if node := rt.FirstExisting(
+		rt.FirstFile(filepath.Join(target, "*", "node.exe")),
+		rt.FirstFile(filepath.Join(target, "*", "bin", "node")),
 	); node == "" {
 		return errors.New(t("Node.js распакован, но исполняемый файл не найден"))
 	}
@@ -141,8 +143,8 @@ func (in *depInstaller) installNode(ctx context.Context, url string, start, span
 	return nil
 }
 
-func (in *depInstaller) installJDK(ctx context.Context, url string, start, span float64) error {
-	if tc := detectToolchain(); tc.JavaHome != "" {
+func (in *Installer) installJDK(ctx context.Context, url string, start, span float64) error {
+	if tc := Detect(); tc.JavaHome != "" {
 		in.logLocalized("JDK уже установлен: %s", tc.JavaHome)
 		in.progress(start+span*0.5, t("JDK уже установлен"))
 		return nil
@@ -161,9 +163,9 @@ func (in *depInstaller) installJDK(ctx context.Context, url string, start, span 
 		return err
 	}
 	_ = os.Remove(archive)
-	if java := firstExisting(
-		firstFile(filepath.Join(target, "*", "bin", "java.exe")),
-		firstFile(filepath.Join(target, "*", "bin", "java")),
+	if java := rt.FirstExisting(
+		rt.FirstFile(filepath.Join(target, "*", "bin", "java.exe")),
+		rt.FirstFile(filepath.Join(target, "*", "bin", "java")),
 	); java == "" {
 		return errors.New(t("JDK распакован, но java не найден"))
 	}
@@ -172,11 +174,11 @@ func (in *depInstaller) installJDK(ctx context.Context, url string, start, span 
 	return nil
 }
 
-func (in *depInstaller) installSDK(ctx context.Context, url string, start, span float64) error {
-	if tc := detectToolchain(); tc.SDKHome != "" &&
-		containsVersion(androidPlatforms(tc.SDKHome), googlePlayAPI) &&
-		len(androidBuildTools(tc.SDKHome)) > 0 &&
-		dirExists(filepath.Join(tc.SDKHome, "platform-tools")) {
+func (in *Installer) installSDK(ctx context.Context, url string, start, span float64) error {
+	if tc := Detect(); tc.SDKHome != "" &&
+		ContainsVersion(AndroidPlatforms(tc.SDKHome), rt.GooglePlayAPI) &&
+		len(AndroidBuildTools(tc.SDKHome)) > 0 &&
+		rt.DirExists(filepath.Join(tc.SDKHome, "platform-tools")) {
 		in.logLocalized("Android SDK уже готов: %s", tc.SDKHome)
 		in.progress(start+span*0.5, t("Android SDK уже установлен"))
 		return nil
@@ -184,7 +186,7 @@ func (in *depInstaller) installSDK(ctx context.Context, url string, start, span 
 
 	sdk := filepath.Join(in.root, "android-sdk")
 	manager := sdkManagerPath(sdk)
-	if !fileExists(manager) {
+	if !rt.FileExists(manager) {
 		target := filepath.Join(sdk, "cmdline-tools", "latest")
 		if err := os.MkdirAll(target, 0o755); err != nil {
 			return err
@@ -206,9 +208,9 @@ func (in *depInstaller) installSDK(ctx context.Context, url string, start, span 
 		return err
 	}
 
-	if platforms := androidPlatforms(sdk); containsVersion(platforms, googlePlayAPI) &&
-		len(androidBuildTools(sdk)) > 0 &&
-		dirExists(filepath.Join(sdk, "platform-tools")) {
+	if platforms := AndroidPlatforms(sdk); ContainsVersion(platforms, rt.GooglePlayAPI) &&
+		len(AndroidBuildTools(sdk)) > 0 &&
+		rt.DirExists(filepath.Join(sdk, "platform-tools")) {
 		in.logLocalized("Компоненты Android SDK уже установлены")
 		in.progress(start+span, t("Android SDK готов"))
 		return nil
@@ -223,27 +225,27 @@ func (in *depInstaller) installSDK(ctx context.Context, url string, start, span 
 	return nil
 }
 
-func (in *depInstaller) installSDKComponents(ctx context.Context, sdk string, start, span float64) error {
-	tc := detectToolchain()
+func (in *Installer) installSDKComponents(ctx context.Context, sdk string, start, span float64) error {
+	tc := Detect()
 	tc.SDKHome = sdk
 	if tc.JavaHome == "" {
 		return errors.New(t("для sdkmanager нужен JDK"))
 	}
-	env := tc.env()
+	env := tc.Env()
 
 	in.progress(start, t("Принятие лицензий Android SDK…"))
 	exe, argv := sdkManagerCommand(sdk, tc.JavaHome, []string{"--sdk_root=" + sdk, "--licenses"})
-	if !fileExists(exe) {
+	if !rt.FileExists(exe) {
 		return errors.New(t("sdkmanager не найден после распаковки"))
 	}
-	if err := runCommandInput(ctx, sdk, env, exe, argv, strings.Repeat("y\n", 200), in.log); err != nil {
+	if err := rt.RunCommandInput(ctx, sdk, env, exe, argv, strings.Repeat("y\n", 200), in.log); err != nil {
 		in.logLocalized("Предупреждение: sdkmanager --licenses: %v", err)
 	}
 
 	components := []string{
 		"platform-tools",
-		fmt.Sprintf("platforms;android-%d", googlePlayAPI),
-		fmt.Sprintf("build-tools;%d.0.0", googlePlayAPI),
+		fmt.Sprintf("platforms;android-%d", rt.GooglePlayAPI),
+		fmt.Sprintf("build-tools;%d.0.0", rt.GooglePlayAPI),
 	}
 	for index, component := range components {
 		if err := ctx.Err(); err != nil {
@@ -252,14 +254,14 @@ func (in *depInstaller) installSDKComponents(ctx context.Context, sdk string, st
 		in.progress(start+span*float64(index)/float64(len(components)), tf("Установка %s…", component))
 		in.logLocalized("Установка компонента Android SDK: %s", component)
 		exe, args := sdkManagerCommand(sdk, tc.JavaHome, []string{"--sdk_root=" + sdk, "--verbose", component})
-		if err := runCommandInput(ctx, sdk, env, exe, args, strings.Repeat("y\n", 200), in.log); err != nil {
+		if err := rt.RunCommandInput(ctx, sdk, env, exe, args, strings.Repeat("y\n", 200), in.log); err != nil {
 			return fmt.Errorf("sdkmanager %s: %w", component, err)
 		}
 	}
 	return nil
 }
 
-func (in *depInstaller) installGradle(ctx context.Context, url string, start, span float64) error {
+func (in *Installer) installGradle(ctx context.Context, url string, start, span float64) error {
 	if home := gradleHome(); home != "" {
 		in.logLocalized("Gradle уже установлен: %s", home)
 		in.progress(start+span*0.5, t("Gradle уже установлен"))
@@ -284,8 +286,8 @@ func (in *depInstaller) installGradle(ctx context.Context, url string, start, sp
 	return nil
 }
 
-func (in *depInstaller) installCordova(ctx context.Context, start, span float64) error {
-	tc := detectToolchain()
+func (in *Installer) installCordova(ctx context.Context, start, span float64) error {
+	tc := Detect()
 	if tc.CordovaJS != "" {
 		in.logLocalized("Cordova CLI уже установлен: %s", tc.CordovaJS)
 		in.progress(start+span*0.5, t("Cordova CLI уже установлен"))
@@ -295,7 +297,7 @@ func (in *depInstaller) installCordova(ctx context.Context, start, span float64)
 		return errors.New(t("Node.js не найден: без него нельзя поставить Cordova CLI"))
 	}
 	in.progress(start, t("Установка Cordova CLI…"))
-	if err := tc.installCordova(ctx, func(format string, args ...any) {
+	if err := tc.InstallCordova(ctx, func(format string, args ...any) {
 		in.logf(format, args...)
 	}); err != nil {
 		return err
@@ -306,7 +308,7 @@ func (in *depInstaller) installCordova(ctx context.Context, start, span float64)
 }
 
 // download скачивает файл во временный каталог зависимостей с повторами.
-func (in *depInstaller) download(ctx context.Context, url, label string, start, span float64) (string, error) {
+func (in *Installer) download(ctx context.Context, url, label string, start, span float64) (string, error) {
 	dir := filepath.Join(in.root, "downloads")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -333,7 +335,7 @@ func (in *depInstaller) download(ctx context.Context, url, label string, start, 
 	return "", fmt.Errorf("%s: %w", tf("не удалось скачать %s", label), lastErr)
 }
 
-func (in *depInstaller) downloadOnce(ctx context.Context, url, target, label string, start, span float64) error {
+func (in *Installer) downloadOnce(ctx context.Context, url, target, label string, start, span float64) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -401,18 +403,18 @@ func (in *depInstaller) downloadOnce(ctx context.Context, url, target, label str
 	return os.Rename(part, target)
 }
 
-func (in *depInstaller) logf(format string, args ...any) {
+func (in *Installer) logf(format string, args ...any) {
 	if in.log != nil {
 		in.log(fmt.Sprintf(format, args...))
 	}
 }
 
 // logLocalized пишет в журнал установки строку на текущем языке интерфейса.
-func (in *depInstaller) logLocalized(template string, args ...any) {
+func (in *Installer) logLocalized(template string, args ...any) {
 	in.logf("%s", tf(template, args...))
 }
 
-func (in *depInstaller) progress(percent float64, text string) {
+func (in *Installer) progress(percent float64, text string) {
 	if percent < 0 {
 		percent = 0
 	}
@@ -587,7 +589,7 @@ func safeArchivePath(dst, name string) (string, bool) {
 // createArchiveSymlink переносит символические ссылки из tar, не выпуская их
 // за пределы каталога установки.
 func createArchiveSymlink(root, target, link string) {
-	if runtime.GOOS == "windows" || filepath.IsAbs(link) {
+	if goruntime.GOOS == "windows" || filepath.IsAbs(link) {
 		return
 	}
 	resolved := filepath.Clean(filepath.Join(filepath.Dir(target), link))
@@ -613,7 +615,7 @@ func writeSDKLicenses(sdk string) error {
 	}
 	for name, content := range licenses {
 		path := filepath.Join(dir, name)
-		if fileExists(path) {
+		if rt.FileExists(path) {
 			continue
 		}
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
@@ -625,7 +627,7 @@ func writeSDKLicenses(sdk string) error {
 
 func sdkManagerPath(sdk string) string {
 	name := "sdkmanager"
-	if runtime.GOOS == "windows" {
+	if goruntime.GOOS == "windows" {
 		name = "sdkmanager.bat"
 	}
 	return filepath.Join(sdk, "cmdline-tools", "latest", "bin", name)
@@ -652,7 +654,7 @@ const sdkManagerClassEntry = "com/android/sdklib/tool/sdkmanager/SdkManagerCli.c
 // В новых cmdline-tools (23.0) sdkmanager — обёртка над бинарником android,
 // java-классов нет, и там запускается скрипт: он экранирует пути сам.
 func sdkManagerCommand(sdk, javaHome string, args []string) (string, []string) {
-	if runtime.GOOS != "windows" {
+	if goruntime.GOOS != "windows" {
 		if java, classpath := sdkManagerJava(sdk, javaHome); java != "" {
 			command := []string{
 				"-Dcom.android.sdklib.toolsdir=" + sdkManagerToolDir(sdk),
@@ -671,7 +673,7 @@ func sdkManagerJava(sdk, javaHome string) (java, classpath string) {
 		return "", ""
 	}
 	java = filepath.Join(javaHome, "bin", "java")
-	if !fileExists(java) {
+	if !rt.FileExists(java) {
 		return "", ""
 	}
 	classpath = sdkManagerClasspath(sdk)
@@ -687,10 +689,10 @@ func sdkManagerJava(sdk, javaHome string) (java, classpath string) {
 // шаблон «lib/*».
 func sdkManagerClasspath(sdk string) string {
 	lib := filepath.Join(sdkManagerToolDir(sdk), "lib")
-	if jar := filepath.Join(lib, "sdkmanager-classpath.jar"); fileExists(jar) {
+	if jar := filepath.Join(lib, "sdkmanager-classpath.jar"); rt.FileExists(jar) {
 		return jar
 	}
-	for _, jar := range glob(filepath.Join(lib, "*.jar")) {
+	for _, jar := range rt.Glob(filepath.Join(lib, "*.jar")) {
 		if archiveHasEntry(jar, sdkManagerClassEntry) {
 			return filepath.Join(lib, "*")
 		}
@@ -714,13 +716,13 @@ func archiveHasEntry(archive, entry string) bool {
 }
 
 func gradleHome() string {
-	deps := depsRoot()
-	for _, version := range glob(filepath.Join(deps, "toolchains", "gradle", "*")) {
-		if dirExists(version) {
+	deps := DepsRoot()
+	for _, version := range rt.Glob(filepath.Join(deps, "toolchains", "gradle", "*")) {
+		if rt.DirExists(version) {
 			return version
 		}
 	}
-	if dirExists(filepath.Join(deps, "gradle")) {
+	if rt.DirExists(filepath.Join(deps, "gradle")) {
 		return filepath.Join(deps, "gradle")
 	}
 	return ""

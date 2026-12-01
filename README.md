@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" width="120" alt="Saturn Builder">
+<img src="app/assets/logo.png" width="120" alt="Saturn Builder">
 
 # Saturn Builder
 
@@ -48,6 +48,17 @@ saturn-builder
 
 > Папки и имена файлов проекта лучше держать латиницей: Gradle и Cordova
 > плохо переносят кириллицу в путях.
+
+## Структура
+
+| Папка | Что внутри |
+| --- | --- |
+| `app/` | точка входа и интерфейс: главное окно, настройки, диалоги, иконки, встроенные ресурсы |
+| `gui/` | переиспользуемые виджеты и раскладки Fyne |
+| `runtime/` | подготовка проекта, распаковка архивов, запуск Cordova и копирование APK |
+| `dependencies/` | поиск и автоустановка Node.js, JDK, Android SDK, Gradle и Cordova |
+| `lang/` | переводы интерфейса (`en.json`) |
+| `scripts/` | сборка без CI |
 
 ## Linux (Mint / Ubuntu)
 
@@ -98,13 +109,6 @@ mkdir -p /tmp/demo && echo '<h1>Hello</h1>' > /tmp/demo/index.html
 
 ```powershell
 ./scripts/build.ps1          # bin\Saturn Builder.exe
-```
-
-## Тесты
-
-```sh
-go vet ./...
-go test ./...
 ```
 
 Релиз собирается сам по тегу:

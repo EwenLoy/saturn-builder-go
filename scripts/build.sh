@@ -24,6 +24,6 @@ if [ "$(uname -s)" = "Darwin" ]; then
     mkdir -p "$(dirname "$gui")"
 fi
 
-go build -trimpath -ldflags "-s -w" -o "$gui" .
+go build -trimpath -ldflags "-s -w" -o "$gui" ./app
 
 echo "Built $gui"

@@ -1,4 +1,4 @@
-package main
+package gui
 
 import (
 	"fyne.io/fyne/v2"
@@ -6,6 +6,8 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"github.com/EwenLoy/saturn-builder-go/lang"
 )
 
 const (
@@ -28,7 +30,7 @@ var dropLoadedIcon = theme.NewSuccessThemedResource(theme.ConfirmIcon())
 
 // dropZone — большая область с пунктирной рамкой: сюда перетаскивают ZIP,
 // а щелчок открывает системный диалог выбора файла.
-type dropZone struct {
+type DropZone struct {
 	widget.BaseWidget
 
 	icon     *widget.Icon
@@ -46,13 +48,13 @@ type dropZone struct {
 	archPath string
 }
 
-func newDropZone(onTapped func()) *dropZone {
-	zone := &dropZone{onTapped: onTapped}
+func NewDropZone(onTapped func()) *DropZone {
+	zone := &DropZone{onTapped: onTapped}
 	zone.icon = widget.NewIcon(theme.UploadIcon())
-	zone.title = widget.NewLabelWithStyle(t(dropPromptTitle),
+	zone.title = widget.NewLabelWithStyle(lang.T(dropPromptTitle),
 		fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
 	zone.title.Wrapping = fyne.TextWrapWord
-	zone.subtitle = widget.NewLabel(t(dropPromptSubtitle))
+	zone.subtitle = widget.NewLabel(lang.T(dropPromptSubtitle))
 	zone.subtitle.Alignment = fyne.TextAlignCenter
 	zone.subtitle.Importance = widget.LowImportance
 	zone.subtitle.Wrapping = fyne.TextWrapWord
@@ -61,14 +63,14 @@ func newDropZone(onTapped func()) *dropZone {
 }
 
 // SetPrompt возвращает надписи приглашения.
-func (d *dropZone) SetPrompt(title, subtitle string) {
+func (d *DropZone) SetPrompt(title, subtitle string) {
 	d.title.SetText(title)
 	d.subtitle.SetText(subtitle)
 	d.Refresh()
 }
 
 // SetArchive показывает выбранный архив вместо приглашения.
-func (d *dropZone) SetArchive(name, path string) {
+func (d *DropZone) SetArchive(name, path string) {
 	d.loaded = true
 	d.archName, d.archPath = name, path
 	if !d.dragging {
@@ -78,7 +80,7 @@ func (d *dropZone) SetArchive(name, path string) {
 }
 
 // ClearArchive возвращает приглашение после ошибки.
-func (d *dropZone) ClearArchive() {
+func (d *DropZone) ClearArchive() {
 	d.loaded = false
 	d.archName, d.archPath = "", ""
 	d.restorePrompt()
@@ -86,14 +88,14 @@ func (d *dropZone) ClearArchive() {
 }
 
 // SetDragging переключает вид на время перетаскивания файла над окном.
-func (d *dropZone) SetDragging(active bool) {
+func (d *DropZone) SetDragging(active bool) {
 	if d.dragging == active {
 		return
 	}
 	d.dragging = active
 	d.hovered = active
 	if active {
-		d.SetPrompt(t(dropActiveTitle), t(dropActiveSubtitle))
+		d.SetPrompt(lang.T(dropActiveTitle), lang.T(dropActiveSubtitle))
 	} else {
 		d.restorePrompt()
 	}
@@ -103,7 +105,7 @@ func (d *dropZone) SetDragging(active bool) {
 
 // syncIcon показывает галочку у загруженного архива и стрелку загрузки в
 // остальных состояниях.
-func (d *dropZone) syncIcon() {
+func (d *DropZone) syncIcon() {
 	if d.icon == nil {
 		return
 	}
@@ -114,36 +116,36 @@ func (d *dropZone) syncIcon() {
 	d.icon.SetResource(theme.UploadIcon())
 }
 
-func (d *dropZone) restorePrompt() {
+func (d *DropZone) restorePrompt() {
 	if d.loaded {
 		d.SetPrompt(d.archName, d.archPath)
 		return
 	}
-	d.SetPrompt(t(dropPromptTitle), t(dropPromptSubtitle))
+	d.SetPrompt(lang.T(dropPromptTitle), lang.T(dropPromptSubtitle))
 }
 
-func (d *dropZone) Tapped(*fyne.PointEvent) {
+func (d *DropZone) Tapped(*fyne.PointEvent) {
 	if d.onTapped != nil {
 		d.onTapped()
 	}
 }
 
 // Cursor показывает «руку», чтобы область читалась как кнопка.
-func (d *dropZone) Cursor() desktop.Cursor { return desktop.PointerCursor }
+func (d *DropZone) Cursor() desktop.Cursor { return desktop.PointerCursor }
 
-func (d *dropZone) MouseIn(*desktop.MouseEvent) {
+func (d *DropZone) MouseIn(*desktop.MouseEvent) {
 	d.hovered = true
 	d.Refresh()
 }
 
-func (d *dropZone) MouseMoved(*desktop.MouseEvent) {}
+func (d *DropZone) MouseMoved(*desktop.MouseEvent) {}
 
-func (d *dropZone) MouseOut() {
+func (d *DropZone) MouseOut() {
 	d.hovered = false
 	d.Refresh()
 }
 
-func (d *dropZone) CreateRenderer() fyne.WidgetRenderer {
+func (d *DropZone) CreateRenderer() fyne.WidgetRenderer {
 	d.background = canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
 	d.background.CornerRadius = dropZoneRadius
 
@@ -164,7 +166,7 @@ func (d *dropZone) CreateRenderer() fyne.WidgetRenderer {
 }
 
 type dropZoneRenderer struct {
-	zone    *dropZone
+	zone    *DropZone
 	objects []fyne.CanvasObject
 }
 

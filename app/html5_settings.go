@@ -12,13 +12,12 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	rt "github.com/EwenLoy/saturn-builder-go/runtime"
 )
 
 const (
-	defaultMinSDK      = 24
-	defaultOrientation = "default"
-	defaultWhitelist   = "http://*/* https://*/*"
-	iconPreviewSize    = float32(120)
+	iconPreviewSize = float32(120)
 )
 
 // orientationOptions — значения preference Orientation в config.xml.
@@ -33,20 +32,9 @@ var orientationOptions = []struct {
 	{"landscape", "Ландшафт"},
 }
 
-func orientationValue(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "portrait":
-		return "portrait"
-	case "landscape":
-		return "landscape"
-	default:
-		return defaultOrientation
-	}
-}
-
 // orientationTitle возвращает переведённое название пункта для значения.
 func orientationTitle(value string) string {
-	value = orientationValue(value)
+	value = rt.OrientationValue(value)
 	for _, option := range orientationOptions {
 		if option.Value == value {
 			return t(option.Title)
@@ -72,13 +60,13 @@ func orientationFromTitle(title string) string {
 			return option.Value
 		}
 	}
-	return defaultOrientation
+	return rt.DefaultOrientation
 }
 
 // sdkChoices — варианты минимальной и целевой версии Android.
 func sdkChoices() []string {
-	choices := make([]string, 0, googlePlayAPI-20)
-	for version := 21; version <= googlePlayAPI; version++ {
+	choices := make([]string, 0, rt.GooglePlayAPI-20)
+	for version := 21; version <= rt.GooglePlayAPI; version++ {
 		choices = append(choices, strconv.Itoa(version))
 	}
 	return choices
@@ -87,7 +75,7 @@ func sdkChoices() []string {
 // appSettingsDialog — окно «Настройки приложения» для HTML5-проекта.
 type appSettingsDialog struct {
 	ui      *mainUI
-	meta    appMeta
+	meta    rt.Meta
 	confirm *dialog.CustomDialog
 
 	iconPreview   *canvas.Image
@@ -109,7 +97,7 @@ func (m *mainUI) showAppSettings() {
 		m.showError(errors.New(t("у Cordova-проекта данные берутся из config.xml в архиве")))
 		return
 	}
-	if meta.root == "" {
+	if meta.Root == "" {
 		m.showError(errors.New(t("сначала выберите ZIP-архив")))
 		return
 	}
@@ -138,16 +126,16 @@ func (s *appSettingsDialog) build() {
 	s.name = entryWith(metaOr(s.meta.Name, t("Моё приложение")))
 	s.description = entryWith(s.meta.Description)
 	s.version = entryWith(metaOr(s.meta.Version, "1.0.0"))
-	s.code = entryWith(strconv.Itoa(metaCode(s.meta.Code)))
+	s.code = entryWith(strconv.Itoa(rt.MetaCode(s.meta.Code)))
 	s.author = entryWith(s.meta.Author)
 	s.email = entryWith(s.meta.Email)
 	s.website = entryWith(s.meta.Website)
-	s.whitelist = entryWith(metaOr(s.meta.Whitelist, defaultWhitelist))
+	s.whitelist = entryWith(metaOr(s.meta.Whitelist, rt.DefaultWhitelist))
 
 	s.minSDK = widget.NewSelect(sdkChoices(), nil)
-	s.minSDK.SetSelected(strconv.Itoa(metaMinSDK(s.meta.MinSDK)))
+	s.minSDK.SetSelected(strconv.Itoa(rt.MetaMinSDK(s.meta.MinSDK)))
 	s.targetSDK = widget.NewSelect(sdkChoices(), nil)
-	s.targetSDK.SetSelected(strconv.Itoa(metaTargetSDK(s.meta.TargetSDK)))
+	s.targetSDK.SetSelected(strconv.Itoa(rt.MetaTargetSDK(s.meta.TargetSDK)))
 	s.orientation = widget.NewSelect(orientationTitles(), nil)
 	s.orientation.SetSelected(orientationTitle(s.meta.Orientation))
 
@@ -199,7 +187,7 @@ func (s *appSettingsDialog) body() fyne.CanvasObject {
 		widget.NewSeparator(),
 		compactSectionTitle("Android"),
 		android,
-		compactHint(tf("Для публикации в Google Play нужна целевая версия %d или выше.", googlePlayAPI)),
+		compactHint(tf("Для публикации в Google Play нужна целевая версия %d или выше.", rt.GooglePlayAPI)),
 		compactField(t("Разрешённые адреса (URL whitelist)"), s.whitelist),
 		compactHint(t("Через пробел или запятую: http://*/* https://*/*")),
 	)
@@ -349,7 +337,7 @@ func (s *appSettingsDialog) save() {
 }
 
 // collect проверяет поля и возвращает новые данные приложения.
-func (s *appSettingsDialog) collect() (appMeta, error) {
+func (s *appSettingsDialog) collect() (rt.Meta, error) {
 	meta := s.meta
 	meta.ID = strings.TrimSpace(s.id.Text)
 	meta.Name = strings.TrimSpace(s.name.Text)
@@ -369,23 +357,23 @@ func (s *appSettingsDialog) collect() (appMeta, error) {
 	if meta.Name == "" {
 		return meta, errors.New(t("укажите название приложения"))
 	}
-	if !idPattern.MatchString(meta.ID) {
+	if !rt.IDPattern.MatchString(meta.ID) {
 		return meta, errors.New(t("ID приложения должен выглядеть как com.example.app"))
 	}
-	if !verPattern.MatchString(meta.Version) {
+	if !rt.VersionPattern.MatchString(meta.Version) {
 		return meta, errors.New(t("версия должна выглядеть как 1.0.0"))
 	}
 
 	meta.MinSDK, _ = strconv.Atoi(s.minSDK.Selected)
 	meta.TargetSDK, _ = strconv.Atoi(s.targetSDK.Selected)
-	meta.MinSDK = metaMinSDK(meta.MinSDK)
-	meta.TargetSDK = metaTargetSDK(meta.TargetSDK)
+	meta.MinSDK = rt.MetaMinSDK(meta.MinSDK)
+	meta.TargetSDK = rt.MetaTargetSDK(meta.TargetSDK)
 	meta.Orientation = orientationFromTitle(s.orientation.Selected)
 	if meta.MinSDK > meta.TargetSDK {
 		return meta, errors.New(t("минимальная версия Android не может быть выше целевой"))
 	}
 	if meta.Whitelist == "" {
-		meta.Whitelist = defaultWhitelist
+		meta.Whitelist = rt.DefaultWhitelist
 	}
 	return meta, nil
 }
@@ -393,27 +381,6 @@ func (s *appSettingsDialog) collect() (appMeta, error) {
 func metaOr(value, fallback string) string {
 	if strings.TrimSpace(value) == "" {
 		return fallback
-	}
-	return value
-}
-
-func metaCode(code int) int {
-	if code <= 0 {
-		return 1
-	}
-	return code
-}
-
-func metaMinSDK(value int) int {
-	if value <= 0 {
-		return defaultMinSDK
-	}
-	return value
-}
-
-func metaTargetSDK(value int) int {
-	if value <= 0 {
-		return googlePlayAPI
 	}
 	return value
 }

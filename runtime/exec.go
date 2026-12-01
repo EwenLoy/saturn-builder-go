@@ -7,28 +7,67 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	goruntime "runtime"
+)
+
+const (
+	maxLineBuffer    = 256 * 1024
+	progressInterval = 500 * time.Millisecond
 )
 
 type lineSink struct {
 	mu   sync.Mutex
 	buf  []byte
 	emit func(string)
+
+	lastProgress time.Time
+	progress     string
 }
 
 func (s *lineSink) Write(data []byte) (int, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.buf = append(s.buf, data...)
+	var lines []string
 	for {
-		index := bytes.IndexByte(s.buf, '\n')
+		index := bytes.IndexAny(s.buf, "\r\n")
 		if index < 0 {
 			break
 		}
 		line := strings.TrimRight(string(s.buf[:index]), "\r")
+		delimiter := s.buf[index]
 		s.buf = s.buf[index+1:]
-		if s.emit != nil && strings.TrimSpace(line) != "" {
+		crlf := delimiter == '\r' && len(s.buf) > 0 && s.buf[0] == '\n'
+		if crlf {
+			s.buf = s.buf[1:]
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if delimiter == '\r' && !crlf {
+			// Прогресс скачивания: sdkmanager шлёт его через \r десятки раз
+			// в секунду. В журнал отдаём не чаще двух раз в секунду.
+			s.progress = line
+			if time.Since(s.lastProgress) >= progressInterval {
+				lines = append(lines, line)
+				s.lastProgress = time.Now()
+				s.progress = ""
+			}
+			continue
+		}
+		s.progress = ""
+		lines = append(lines, line)
+	}
+	if len(s.buf) > maxLineBuffer {
+		// Строка без переводов вообще: не копим её в памяти.
+		s.progress = strings.TrimSpace(string(s.buf[len(s.buf)-maxLineBuffer:]))
+		s.buf = nil
+	}
+	s.mu.Unlock()
+
+	if s.emit != nil {
+		for _, line := range lines {
 			s.emit(line)
 		}
 	}
@@ -37,9 +76,13 @@ func (s *lineSink) Write(data []byte) (int, error) {
 
 func (s *lineSink) flush() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	line := strings.TrimSpace(string(s.buf))
 	s.buf = nil
+	if line == "" {
+		line = s.progress
+	}
+	s.progress = ""
+	s.mu.Unlock()
 	if line != "" && s.emit != nil {
 		s.emit(line)
 	}

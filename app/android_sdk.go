@@ -33,6 +33,9 @@ func (m *mainUI) warnAndroidTarget(meta rt.Meta) {
 		installed = t("нет")
 	}
 	m.logLocalized("Внимание: проект нацелен на Android %d, но платформа не установлена", meta.TargetSDK)
+	if m.detectLabel != nil {
+		m.detectLabel.SetText(m.detectLabel.Text + "\n" + tf("Нужна Android Platform %d.", meta.TargetSDK))
+	}
 
 	content := container.NewVBox(
 		paragraph(tf("Проект нацелен на Android %d, но эта платформа не установлена.", meta.TargetSDK)),
@@ -93,6 +96,11 @@ func (m *mainUI) installAndroidComponents(missing *rt.MissingAndroidComponentsEr
 	go func() {
 		tc := dependencies.Detect()
 		err := tc.InstallAndroidComponents(ctx, missing.Components, m.logLine)
+		if err == nil {
+			if left := tc.MissingAndroidComponents(missing.Platform, missing.BuildTools); len(left) > 0 {
+				err = errors.New(tf("sdkmanager не установил: %s", strings.Join(left, ", ")))
+			}
+		}
 		fyne.Do(func() {
 			m.end()
 			m.setBusy(false)

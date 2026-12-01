@@ -14,7 +14,14 @@ func (m *mainUI) logf(format string, args ...any) {
 	if strings.TrimSpace(line) == "" {
 		return
 	}
+	if len(line) > 8192 {
+		line = line[:8192] + "…"
+	}
 	m.mu.Lock()
+	if len(m.logLines) > 0 && m.logLines[len(m.logLines)-1] == line {
+		m.mu.Unlock()
+		return
+	}
 	if len(m.logLines) >= logLimit {
 		m.logLines = append(m.logLines[:0], m.logLines[len(m.logLines)-logLimit+1:]...)
 	}
@@ -49,7 +56,7 @@ func (m *mainUI) clearLog() {
 }
 
 func (m *mainUI) flushLoop() {
-	ticker := time.NewTicker(150 * time.Millisecond)
+	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for range ticker.C {
 		m.mu.Lock()

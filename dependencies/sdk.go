@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -11,6 +12,25 @@ import (
 
 	rt "github.com/EwenLoy/saturn-builder-go/runtime"
 )
+
+// androidComponentInstalled проверяет, что компонент sdkmanager реально лежит
+// в SDK. Нужен, потому что sdkmanager умеет печатать "Package ... not found"
+// и при этом завершаться с кодом 0.
+func androidComponentInstalled(sdk, component string) bool {
+	kind, value, ok := strings.Cut(component, ";")
+	if !ok {
+		return true
+	}
+	switch kind {
+	case "platforms":
+		return len(rt.Glob(filepath.Join(sdk, "platforms", value, "android.jar"))) > 0
+	case "build-tools":
+		return len(rt.Glob(filepath.Join(sdk, "build-tools", value, "aapt2*"))) > 0
+	case "platform-tools":
+		return len(rt.Glob(filepath.Join(sdk, "platform-tools", "adb*"))) > 0
+	}
+	return true
+}
 
 // MissingAndroidComponents возвращает компоненты sdkmanager, которых не
 // хватает проекту. Пустой список — всё на месте.
@@ -21,21 +41,23 @@ func (tc *Toolchain) MissingAndroidComponents(platform int, buildTools string) [
 	}
 	var missing []string
 	if platform > 0 {
-		jar := filepath.Join(sdk, "platforms", fmt.Sprintf("android-%d", platform), "android.jar")
-		if len(rt.Glob(jar)) == 0 {
-			missing = append(missing, fmt.Sprintf("platforms;android-%d", platform))
+		component := fmt.Sprintf("platforms;android-%d", platform)
+		if !androidComponentInstalled(sdk, component) {
+			missing = append(missing, component)
 		}
 	}
 	if buildTools != "" {
-		binary := filepath.Join(sdk, "build-tools", buildTools, "aapt2*")
-		if len(rt.Glob(binary)) == 0 {
-			missing = append(missing, "build-tools;"+buildTools)
+		component := "build-tools;" + buildTools
+		if !androidComponentInstalled(sdk, component) {
+			missing = append(missing, component)
 		}
 	}
 	return missing
 }
 
 // InstallAndroidComponents ставит недостающие компоненты через sdkmanager.
+// Компоненты передаются через --package_file: иначе Windows-оболочка режет
+// "platforms;android-35" по точке с запятой на два аргумента.
 func (tc *Toolchain) InstallAndroidComponents(ctx context.Context, components []string, log func(string)) error {
 	if len(components) == 0 {
 		return nil
@@ -55,22 +77,39 @@ func (tc *Toolchain) InstallAndroidComponents(ctx context.Context, components []
 		return err
 	}
 
-	env := tc.Env()
-	licenseExe, licenseArgs := sdkManagerCommand(sdk, tc.JavaHome, []string{"--sdk_root=" + sdk, "--licenses"})
-	if err := rt.RunCommandInput(ctx, sdk, env, licenseExe, licenseArgs, strings.Repeat("y\n", 200), log); err != nil && log != nil {
-		log(tf("Предупреждение: sdkmanager --licenses: %v", err))
+	packageFile, err := os.CreateTemp("", "saturn-sdk-components-*.txt")
+	if err != nil {
+		return err
 	}
+	path := packageFile.Name()
+	defer os.Remove(path)
 	for _, component := range components {
-		if err := ctx.Err(); err != nil {
+		if _, err := fmt.Fprintln(packageFile, component); err != nil {
+			packageFile.Close()
 			return err
 		}
-		if log != nil {
-			log(tf("Установка компонента Android SDK: %s", component))
+	}
+	if err := packageFile.Close(); err != nil {
+		return err
+	}
+
+	env := tc.Env()
+	if log != nil {
+		log(tf("Установка компонентов Android SDK: %s", strings.Join(components, ", ")))
+	}
+	commandExe, args := sdkManagerCommand(sdk, tc.JavaHome, []string{"--sdk_root=" + sdk, "--package_file=" + path})
+	if err := rt.RunCommandInput(ctx, sdk, env, commandExe, args, strings.Repeat("y\n", 200), log); err != nil {
+		return fmt.Errorf("sdkmanager: %w", err)
+	}
+
+	var missing []string
+	for _, component := range components {
+		if !androidComponentInstalled(sdk, component) {
+			missing = append(missing, component)
 		}
-		commandExe, args := sdkManagerCommand(sdk, tc.JavaHome, []string{"--sdk_root=" + sdk, "--verbose", component})
-		if err := rt.RunCommandInput(ctx, sdk, env, commandExe, args, strings.Repeat("y\n", 200), log); err != nil {
-			return fmt.Errorf("sdkmanager %s: %w", component, err)
-		}
+	}
+	if len(missing) > 0 {
+		return errors.New(tf("sdkmanager не установил: %s", strings.Join(missing, ", ")))
 	}
 	return nil
 }

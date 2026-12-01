@@ -208,15 +208,23 @@ func moveContents(src, dst string) error {
 	return nil
 }
 
+type xmlPreference struct {
+	Name  string `xml:"name,attr"`
+	Value string `xml:"value,attr"`
+}
+
+type xmlPlatform struct {
+	Name        string          `xml:"name,attr"`
+	Preferences []xmlPreference `xml:"preference"`
+}
+
 type widgetXML struct {
-	ID          string `xml:"id,attr"`
-	Version     string `xml:"version,attr"`
-	Code        string `xml:"android-versionCode,attr"`
-	Name        string `xml:"name"`
-	Preferences []struct {
-		Name  string `xml:"name,attr"`
-		Value string `xml:"value,attr"`
-	} `xml:"preference"`
+	ID          string          `xml:"id,attr"`
+	Version     string          `xml:"version,attr"`
+	Code        string          `xml:"android-versionCode,attr"`
+	Name        string          `xml:"name"`
+	Preferences []xmlPreference `xml:"preference"`
+	Platforms   []xmlPlatform   `xml:"platform"`
 }
 
 func readCordovaMeta(path string) (Meta, error) {
@@ -242,7 +250,13 @@ func readCordovaMeta(path string) (Meta, error) {
 	if meta.Version == "" {
 		meta.Version = "1.0.0"
 	}
-	for _, preference := range widget.Preferences {
+	preferences := append([]xmlPreference(nil), widget.Preferences...)
+	for _, platform := range widget.Platforms {
+		if platform.Name == "android" {
+			preferences = append(preferences, platform.Preferences...)
+		}
+	}
+	for _, preference := range preferences {
 		value := strings.TrimSpace(preference.Value)
 		switch preference.Name {
 		case "android-targetSdkVersion":

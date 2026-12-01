@@ -14,6 +14,7 @@ type Toolchain interface {
 	NodePath() string
 	CordovaPath() string
 	GradlePath() string
+	GradleDistributionURL() string
 	Env() []string
 	InstallCordova(ctx context.Context, log func(string, ...any)) error
 }
@@ -47,6 +48,11 @@ func Build(ctx context.Context, req BuildRequest, tc Toolchain, log func(string)
 	}
 
 	env := tc.Env()
+	// Если установленный Gradle сохранён архивом, заставляем Cordova взять
+	// именно его: wrapper не будет качать другую версию и падать на обрыве сети.
+	if distribution := tc.GradleDistributionURL(); distribution != "" {
+		env = SetEnv(env, "CORDOVA_ANDROID_GRADLE_DISTRIBUTION_URL", distribution)
+	}
 	platformDir := filepath.Join(req.ProjectRoot, "platforms", "android")
 	if _, err := os.Stat(filepath.Join(platformDir, "cordova", "Api.js")); err != nil {
 		if status != nil {

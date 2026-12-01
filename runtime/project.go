@@ -11,16 +11,54 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ---------------------------------------------------------------- архивы
+
+// removeProjectTree удаляет старый каталог проекта. Сначала обычное удаление;
+// если файлы помечены «только чтение» (частое наследие Windows-сборки),
+// снимаем атрибуты и пробуем ещё раз.
+func removeProjectTree(root string) error {
+	if !DirExists(root) {
+		return nil
+	}
+	if err := os.RemoveAll(root); err == nil {
+		return nil
+	}
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			_ = os.Chmod(path, 0o777)
+		} else {
+			_ = os.Chmod(path, 0o666)
+		}
+		return nil
+	})
+	return os.RemoveAll(root)
+}
+
+// nextProjectRoot ищет соседний каталог, который ещё не занят.
+func nextProjectRoot(base string) string {
+	for attempt := 1; attempt <= 100; attempt++ {
+		candidate := base + "-" + strconv.Itoa(attempt+1)
+		if err := removeProjectTree(candidate); err == nil {
+			return candidate
+		}
+	}
+	return base + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+}
 
 func PrepareProject(ctx context.Context, zipPath string) (string, Meta, error) {
 	var meta Meta
 	stem := strings.TrimSuffix(filepath.Base(zipPath), filepath.Ext(zipPath))
 	root := filepath.Join(WorkDir(), Sanitize(stem)+"-"+ShortHash(zipPath))
-	if err := os.RemoveAll(root); err != nil {
-		return "", meta, err
+	if err := removeProjectTree(root); err != nil {
+		// На Windows старый каталог может держать Gradle/antivirus: не валим
+		// загрузку архива, а берём соседний свободный каталог.
+		root = nextProjectRoot(root)
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", meta, err

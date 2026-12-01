@@ -282,7 +282,8 @@ func (in *Installer) installGradle(ctx context.Context, url string, start, span 
 	if err := extractArchive(archive, target, ""); err != nil {
 		return err
 	}
-	_ = os.Remove(archive)
+	// Архив оставляем: Cordova передаёт его wrapper как локальный дистрибутив,
+	// чтобы не скачивать ту же версию Gradle второй раз.
 	in.progress(start+span, t("Gradle установлен"))
 	in.logLocalized("Gradle установлен")
 	return nil
@@ -719,9 +720,11 @@ func archiveHasEntry(archive, entry string) bool {
 
 func gradleHome() string {
 	deps := DepsRoot()
-	for _, version := range rt.Glob(filepath.Join(deps, "toolchains", "gradle", "*")) {
-		if rt.DirExists(version) {
-			return version
+	versions := rt.Glob(filepath.Join(deps, "toolchains", "gradle", "*"))
+	// Берём самую свежую установленную версию, а не первую по алфавиту.
+	for index := len(versions) - 1; index >= 0; index-- {
+		if rt.DirExists(versions[index]) {
+			return versions[index]
 		}
 	}
 	if rt.DirExists(filepath.Join(deps, "gradle")) {

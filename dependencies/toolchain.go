@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -240,6 +241,41 @@ func (tc *Toolchain) GradlePath() string {
 		return path
 	}
 	return ""
+}
+
+// GradleDistributionURL возвращает file://-ссылку на архив установленного
+// Gradle, если он сохранился. Cordova использует её для wrapper вместо
+// скачивания дистрибутива из сети.
+func (tc *Toolchain) GradleDistributionURL() string {
+	version := gradleVersion(tc.GradleHome)
+	if version == "" {
+		return ""
+	}
+	archive := filepath.Join(DepsRoot(), "downloads", "gradle-"+version+"-bin.zip")
+	if !rt.FileExists(archive) {
+		return ""
+	}
+	return fileURL(archive)
+}
+
+func gradleVersion(home string) string {
+	if home == "" {
+		return ""
+	}
+	version := filepath.Base(home)
+	if version == "gradle" {
+		return ""
+	}
+	return version
+}
+
+func fileURL(path string) string {
+	path = filepath.ToSlash(path)
+	u := url.URL{Scheme: "file", Path: path}
+	if goruntime.GOOS == "windows" {
+		u.Path = "/" + path
+	}
+	return u.String()
 }
 
 func javaHomeFromEnv() string {

@@ -15,6 +15,7 @@ type Toolchain interface {
 	CordovaPath() string
 	GradlePath() string
 	GradleDistributionURL() string
+	MissingAndroidComponents(platform int, buildTools string) []string
 	Env() []string
 	InstallCordova(ctx context.Context, log func(string, ...any)) error
 }
@@ -65,6 +66,13 @@ func Build(ctx context.Context, req BuildRequest, tc Toolchain, log func(string)
 			[]string{tc.CordovaPath(), "platform", "add", "android", "--no-telemetry"}, log); err != nil {
 			return "", fmt.Errorf("cordova platform add: %w", err)
 		}
+	}
+
+	if status != nil {
+		status(t("Проверка Android SDK…"))
+	}
+	if err := checkAndroidSDK(req.ProjectRoot, tc); err != nil {
+		return "", err
 	}
 
 	if status != nil {

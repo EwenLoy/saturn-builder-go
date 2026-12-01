@@ -557,6 +557,11 @@ func (m *mainUI) startBuild() {
 					m.logLocalized("Сборка отменена пользователем")
 					return
 				}
+				var missing *rt.MissingAndroidComponentsError
+				if errors.As(buildErr, &missing) {
+					m.promptAndroidComponents(missing)
+					return
+				}
 				m.logLocalized("ОШИБКА: %s", buildErr)
 				m.showError(buildErr)
 				return
